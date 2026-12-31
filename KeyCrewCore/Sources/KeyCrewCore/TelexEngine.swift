@@ -573,7 +573,7 @@ public struct TelexEngine: Sendable {
     private func repositionActiveTone(in letters: inout [LetterInfo]) {
         guard let analysis = analyzeSyllable(letters), !analysis.nucleusIndices.isEmpty else { return }
         guard let existingTone = analysis.nucleusIndices.compactMap({ idx -> Tone? in
-            letters[$0].tone == .none ? nil : letters[$0].tone
+            letters[idx].tone == .none ? nil : letters[idx].tone
         }).first else {
             return
         }
