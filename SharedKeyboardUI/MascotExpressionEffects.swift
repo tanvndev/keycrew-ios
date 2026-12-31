@@ -23,6 +23,10 @@ public final class TypingFatigueTracker {
         return min(1.0, max(0.0, ratio))
     }
 
+    public func registerHoldPulse(now: TimeInterval = CACurrentMediaTime()) -> CGFloat {
+        registerTap(now: now)
+    }
+
     public func currentFatigue(now: TimeInterval = CACurrentMediaTime()) -> CGFloat {
         let cutoff = now - window
         timestamps.removeAll { $0 < cutoff }
@@ -124,9 +128,104 @@ public final class SweatDropsEffect {
     }
 }
 
-/// Shared helpers for fluid eye tracking, top-down eyelids, and body lunge toward distant keys.
+/// Tiny floating combo counter badge (`×3`, `×12`, `×30`...) that appears during rapid
+/// typing bursts or continuous Backspace holds. Stores only a numeric streak in memory.
+public final class ComboBadgeLayer {
+    public let textLayer = CATextLayer()
+    private var streak = 0
+    private var lastEventTime: TimeInterval = 0
+    private var hideTimer: Timer?
+    private let streakGap: TimeInterval = 1.15
+
+    public init() {
+        textLayer.alignmentMode = .right
+        textLayer.font = UIFont.systemFont(ofSize: 12, weight: .heavy)
+        textLayer.fontSize = 12
+        textLayer.foregroundColor = UIColor(hex: 0xF59E0B).cgColor
+        textLayer.shadowColor = UIColor(hex: 0x000000, alpha: 0.25).cgColor
+        textLayer.shadowOffset = CGSize(width: 0, height: 1)
+        textLayer.shadowRadius = 1.2
+        textLayer.shadowOpacity = 1.0
+        textLayer.bounds = CGRect(x: 0, y: 0, width: 46, height: 18)
+        textLayer.contentsScale = 3.0
+        textLayer.opacity = 0
+    }
+
+    deinit {
+        hideTimer?.invalidate()
+    }
+
+    public func layout(relativeTo anchor: CGPoint, scale: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        textLayer.position = CGPoint(x: anchor.x - 38 * scale, y: max(12, anchor.y - 26 * scale))
+        CATransaction.commit()
+    }
+
+    public func increment(reduceMotion: Bool, now: TimeInterval = CACurrentMediaTime()) {
+        if now - lastEventTime > streakGap {
+            streak = 0
+        }
+        lastEventTime = now
+        streak += 1
+
+        guard streak >= 3 else { return }
+
+        hideTimer?.invalidate()
+        let label = streak >= 99 ? "×99+" : "×\(streak)"
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        textLayer.string = label
+        textLayer.opacity = 1.0
+        textLayer.foregroundColor = (streak >= 15 ? UIColor(hex: 0xEA580C) : UIColor(hex: 0xF59E0B)).cgColor
+        CATransaction.commit()
+
+        textLayer.removeAnimation(forKey: "comboFade")
+        if !reduceMotion {
+            textLayer.removeAnimation(forKey: "comboPop")
+            let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+            pop.values = [0.85, 1.26, 1.0]
+            pop.keyTimes = [0.0, 0.42, 1.0]
+            pop.duration = 0.16
+            textLayer.add(pop, forKey: "comboPop")
+        }
+
+        hideTimer = Timer.scheduledTimer(withTimeInterval: 1.05, repeats: false) { [weak self] _ in
+            self?.fadeOut()
+        }
+    }
+
+    public func fadeOut() {
+        hideTimer?.invalidate()
+        hideTimer = nil
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = textLayer.presentation()?.opacity ?? textLayer.opacity
+        fade.toValue = 0.0
+        fade.duration = 0.25
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        textLayer.opacity = 0.0
+        CATransaction.commit()
+        textLayer.add(fade, forKey: "comboFade")
+    }
+
+    public func reset() {
+        hideTimer?.invalidate()
+        hideTimer = nil
+        streak = 0
+        lastEventTime = 0
+        textLayer.removeAllAnimations()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        textLayer.opacity = 0.0
+        CATransaction.commit()
+    }
+}
+
+/// Shared helpers for fluid eye tracking, top-down eyelids, and subtle body lean toward distant keys.
 public enum MascotMotionHelpers {
-    /// Computes how far the mascot body should slide left along the strip rail to reach distant keys.
+    /// Computes subtle body lean/slide along the upper-right rail toward distant keys without
+    /// crowding left-side quick controls (`VI/EN`, character, theme, animation).
     public static func lungeX(
         targetX: CGFloat,
         homeX: CGFloat,
@@ -139,11 +238,10 @@ public enum MascotMotionHelpers {
             return (homeX, false)
         }
         let excess = distance - farThreshold
-        let slideAmount = min(overlayWidth * 0.34, excess * 0.56)
+        let slideAmount = min(overlayWidth * 0.10, excess * 0.18)
         let signedSlide = dx < 0 ? -slideAmount : slideAmount
-        // Keep mascot safely inside overlay and avoid covering the left-most VI/EN chip excessively.
-        let minSafeX = max(84, overlayWidth * 0.44)
-        let maxSafeX = max(minSafeX, overlayWidth - 42)
+        let minSafeX = max(205, overlayWidth * 0.62)
+        let maxSafeX = max(minSafeX, overlayWidth - 40)
         let clampedX = min(maxSafeX, max(minSafeX, homeX + signedSlide))
         return (clampedX, true)
     }

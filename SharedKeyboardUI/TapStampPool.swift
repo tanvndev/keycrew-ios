@@ -27,23 +27,22 @@ public final class TapStampPool {
     }
 
     private static let jitterOffsets: [CGPoint] = [
-        CGPoint(x: -5, y: -3),
-        CGPoint(x: 5, y: -4),
-        CGPoint(x: -3, y: 4),
-        CGPoint(x: 6, y: 2),
-        CGPoint(x: -6, y: 1),
-        CGPoint(x: 3, y: -5),
-        CGPoint(x: -2, y: -6),
-        CGPoint(x: 5, y: 5),
-        CGPoint(x: -5, y: 4),
-        CGPoint(x: 2, y: -2)
+        CGPoint(x: -5, y: -3), CGPoint(x: 5, y: -4),
+        CGPoint(x: -3, y: 4), CGPoint(x: 6, y: 2),
+        CGPoint(x: -6, y: 1), CGPoint(x: 3, y: -5),
+        CGPoint(x: -2, y: -6), CGPoint(x: 5, y: 5),
+        CGPoint(x: -5, y: 4), CGPoint(x: 2, y: -2),
+        CGPoint(x: -7, y: -2), CGPoint(x: 4, y: -6),
+        CGPoint(x: 7, y: 1), CGPoint(x: -4, y: 6),
+        CGPoint(x: 1, y: 5), CGPoint(x: -1, y: -4)
     ]
 
     private static let tiltAngles: [CGFloat] = [
-        -0.32, 0.28, -0.18, 0.36, -0.26, 0.20, -0.38, 0.14, -0.12, 0.30
+        -0.32, 0.28, -0.18, 0.36, -0.26, 0.20, -0.38, 0.14,
+        -0.12, 0.30, -0.22, 0.40, -0.35, 0.18, -0.28, 0.24
     ]
 
-    public init(style: TapStampStyle, capacity: Int = 10) {
+    public init(style: TapStampStyle, capacity: Int = 16) {
         self.style = style
         self.containerLayer.masksToBounds = true
 
@@ -121,8 +120,8 @@ public final class TapStampPool {
         }
 
         let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0.0, 0.88, 0.72, 0.0]
-        fade.keyTimes = [0.0, 0.07, 0.42, 1.0]
+        fade.values = [0.0, 0.90, 0.72, 0.0]
+        fade.keyTimes = [0.0, 0.06, 0.50, 1.0]
 
         func scaledRotated(_ factor: CGFloat) -> NSValue {
             let t = CATransform3DConcat(
@@ -133,12 +132,12 @@ public final class TapStampPool {
         }
 
         let pop = CAKeyframeAnimation(keyPath: "transform")
-        pop.values = [scaledRotated(0.58), scaledRotated(1.14), scaledRotated(1.0), scaledRotated(0.92)]
-        pop.keyTimes = [0.0, 0.12, 0.28, 1.0]
+        pop.values = [scaledRotated(0.55), scaledRotated(1.14), scaledRotated(1.0), scaledRotated(0.90)]
+        pop.keyTimes = [0.0, 0.10, 0.24, 1.0]
 
         let group = CAAnimationGroup()
         group.animations = [fade, pop]
-        group.duration = 1.05
+        group.duration = 1.75
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
         slot.root.add(group, forKey: "stampTrail")
     }

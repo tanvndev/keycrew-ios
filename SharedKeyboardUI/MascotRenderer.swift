@@ -35,8 +35,25 @@ public protocol MascotLayerProtocol: AnyObject {
         overlayBounds: CGRect,
         reduceMotion: Bool
     )
+    func updateHoldAction(
+        active: Bool,
+        targetPoint: CGPoint,
+        overlayBounds: CGRect,
+        reduceMotion: Bool
+    )
     func stopAllAnimations()
     func updateAppearance(isDark: Bool)
+}
+
+public extension MascotLayerProtocol {
+    func updateHoldAction(
+        active: Bool,
+        targetPoint: CGPoint,
+        overlayBounds: CGRect,
+        reduceMotion: Bool
+    ) {
+        _ = (active, targetPoint, overlayBounds, reduceMotion)
+    }
 }
 
 /// Registry mapping character IDs to mascot layer factories.

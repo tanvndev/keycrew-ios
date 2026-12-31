@@ -37,6 +37,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     private let stampPool = TapStampPool(style: .catPaw)
     private let sweatEffect = SweatDropsEffect()
     private let fatigueTracker = TypingFatigueTracker()
+    private let comboBadge = ComboBadgeLayer()
 
     private var anchorPointInOverlay: CGPoint = .zero
     private var leftPawRestCenter: CGPoint = .zero
@@ -45,6 +46,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     private var returnHomeTimer: Timer?
     private var isIdleAnimationAllowed = false
     private var currentReduceMotion = false
+    private var isHoldingKey = false
 
     public init() {
         rootLayer.masksToBounds = true
@@ -247,6 +249,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         configurePaw(rightPawLayer, toeLayer: rightToeLayer, furColor: furColor, furOutline: furOutline, pinkColor: pinkColor)
         rootLayer.addSublayer(leftPawLayer)
         rootLayer.addSublayer(rightPawLayer)
+        rootLayer.addSublayer(comboBadge.textLayer)
     }
 
     private func configurePaw(
@@ -305,6 +308,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         rightPawLayer.transform = CATransform3DMakeScale(scaleFactor, scaleFactor, 1)
         leftPawLayer.position = leftPawRestCenter
         rightPawLayer.position = rightPawRestCenter
+        comboBadge.layout(relativeTo: anchorPointInOverlay, scale: scaleFactor)
         CATransaction.commit()
     }
 
@@ -344,6 +348,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     ) {
         currentReduceMotion = reduceMotion
         let fatigue = fatigueTracker.registerTap()
+        comboBadge.increment(reduceMotion: reduceMotion)
         stampPool.emit(at: targetPoint, reduceMotion: reduceMotion, scale: event.kind == .spaceKey ? 1.08 : 0.95)
 
         if reduceMotion {
@@ -431,10 +436,79 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         scheduleRecovery(delay: fatigue > 0.35 ? 1.35 : 0.45)
     }
 
+    public func updateHoldAction(
+        active: Bool,
+        targetPoint: CGPoint,
+        overlayBounds: CGRect,
+        reduceMotion: Bool
+    ) {
+        currentReduceMotion = reduceMotion
+        guard active else {
+            guard isHoldingKey else { return }
+            isHoldingKey = false
+            comboBadge.fadeOut()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            rightArmLayer.opacity = 0
+            leftArmLayer.opacity = 0
+            rightPawLayer.position = rightPawRestCenter
+            leftPawLayer.position = leftPawRestCenter
+            CATransaction.commit()
+            scheduleRecovery(delay: 0.35)
+            return
+        }
+
+        isHoldingKey = true
+        returnHomeTimer?.invalidate()
+        let fatigue = fatigueTracker.registerHoldPulse()
+        comboBadge.increment(reduceMotion: reduceMotion)
+        sweatEffect.emitIfTired(fatigue: max(0.55, fatigue), reduceMotion: reduceMotion)
+
+        if reduceMotion {
+            MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: 0.48, duration: 0.14)
+            return
+        }
+
+        // Pin right arm & paw squarely on Backspace with tiny micro-jiggle vibration while repeating delete.
+        leftEyelidLayer.removeAnimation(forKey: "idleBlink")
+        rightEyelidLayer.removeAnimation(forKey: "idleBlink")
+        rightArmLayer.removeAnimation(forKey: "armReach")
+        rightPawLayer.removeAnimation(forKey: "pawTap")
+
+        let shoulder = rightPawRestCenter
+        let jitter: CGFloat = CGFloat((Int(CACurrentMediaTime() * 60) % 3) - 1) * 1.4
+        let pinnedTarget = CGPoint(x: targetPoint.x + jitter, y: targetPoint.y + jitter * 0.6)
+        let path = UIBezierPath()
+        path.move(to: shoulder)
+        path.addLine(to: pinnedTarget)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rightArmLayer.path = path.cgPath
+        rightArmLayer.strokeStart = 0
+        rightArmLayer.strokeEnd = 1
+        rightArmLayer.opacity = 0.98
+        rightPawLayer.position = pinnedTarget
+        tailLayer.speed = 2.2
+        CATransaction.commit()
+
+        let glanceX = max(-2.2, min(2.2, (targetPoint.x - anchorPointInOverlay.x) / 100.0))
+        let glanceY = max(-0.4, min(2.0, (targetPoint.y - anchorPointInOverlay.y) / 110.0))
+        MascotMotionHelpers.animateGaze(
+            layers: [leftPupilLayer, rightPupilLayer, leftShineLayer, rightShineLayer],
+            to: CGSize(width: glanceX, height: glanceY),
+            duration: 0.10
+        )
+        MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: max(0.45, 0.35 + fatigue * 0.25), duration: 0.12)
+        _ = overlayBounds
+    }
+
     public func stopAllAnimations() {
+        isHoldingKey = false
         returnHomeTimer?.invalidate()
         returnHomeTimer = nil
         fatigueTracker.reset()
+        comboBadge.reset()
         sweatEffect.stopAll()
         removeIdleAnimations()
         stampPool.stopAll()

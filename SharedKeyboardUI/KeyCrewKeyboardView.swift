@@ -92,6 +92,7 @@ public final class KeyCrewKeyboardView: UIView {
     private var lastShiftTapTime: TimeInterval = 0
     private var backspaceHoldTimer: Timer?
     private var backspaceRepeatTimer: Timer?
+    private var activeBackspaceKey: PlacedKey?
 
     // Spacebar cursor drag tracking
     private var spaceTouch: UITouch?
@@ -686,6 +687,7 @@ public final class KeyCrewKeyboardView: UIView {
 
             switch hit.descriptor.kind {
             case .backspace:
+                activeBackspaceKey = hit
                 onDeleteBackward?()
                 scheduleBackspaceRepeat()
             case .space:
@@ -810,20 +812,46 @@ public final class KeyCrewKeyboardView: UIView {
     }
 
     private func scheduleBackspaceRepeat() {
-        invalidateBackspaceTimers()
+        invalidateBackspaceTimers(releaseHold: false)
         backspaceHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: false) { [weak self] _ in
             guard let self else { return }
+            self.notifyBackspaceHoldPulse()
             self.backspaceRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self] _ in
-                self?.onDeleteBackward?()
+                guard let self else { return }
+                self.onDeleteBackward?()
+                self.notifyBackspaceHoldPulse()
             }
         }
     }
 
-    private func invalidateBackspaceTimers() {
+    private func notifyBackspaceHoldPulse() {
+        guard preferences.animationsEnabled,
+              !preferences.isMascotStripCollapsed,
+              let key = activeBackspaceKey else { return }
+        let keyCenterInKeys = CGPoint(x: key.frame.midX, y: key.frame.midY)
+        let keyCenterInOverlay = keysContainer.convert(keyCenterInKeys, to: mascotOverlayView)
+        mascotLayer.updateHoldAction(
+            active: true,
+            targetPoint: keyCenterInOverlay,
+            overlayBounds: mascotOverlayView.bounds,
+            reduceMotion: UIAccessibility.isReduceMotionEnabled
+        )
+    }
+
+    private func invalidateBackspaceTimers(releaseHold: Bool = true) {
         backspaceHoldTimer?.invalidate()
         backspaceHoldTimer = nil
         backspaceRepeatTimer?.invalidate()
         backspaceRepeatTimer = nil
+        if releaseHold {
+            activeBackspaceKey = nil
+            mascotLayer.updateHoldAction(
+                active: false,
+                targetPoint: .zero,
+                overlayBounds: mascotOverlayView.bounds,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled
+            )
+        }
     }
 
     private func scheduleSpaceHold() {
