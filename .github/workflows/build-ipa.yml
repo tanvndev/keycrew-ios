@@ -1,0 +1,99 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      signing_mode:
+        description: "Chế độ xuất IPA (unsigned không cần Apple Developer; ad_hoc cần Secrets)"
+        type: choice
+        required: true
+        default: unsigned
+        options:
+          - unsigned
+          - ad_hoc
+      app_bundle_id:
+        description: "Bundle ID gốc của app (để trống để dùng biến KEYCREW_APP_BUNDLE_ID hoặc com.example.keycrew)"
+        type: string
+        required: false
+        default: ""
+      build_number:
+        description: "Số build CFBundleVersion (để trống để dùng github.run_number)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Build KeyCrew IPA (${{ inputs.signing_mode }})
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Resolve build configuration
+        id: cfg
+        env:
+          INPUT_BUNDLE_ID: ${{ inputs.app_bundle_id }}
+          VAR_BUNDLE_ID: ${{ vars.KEYCREW_APP_BUNDLE_ID }}
+          INPUT_BUILD_NUM: ${{ inputs.build_number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          BUNDLE_ID="${INPUT_BUNDLE_ID:-${VAR_BUNDLE_ID:-com.example.keycrew}}"
+          BUILD_NUM="${INPUT_BUILD_NUM:-${RUN_NUMBER}}"
+          if ! [[ "${BUNDLE_ID}" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; then
+            echo "Lỗi: app_bundle_id không hợp lệ: ${BUNDLE_ID}" >&2
+            exit 1
+          fi
+          if ! [[ "${BUILD_NUM}" =~ ^[0-9]+$ ]] || [[ "${BUILD_NUM}" -lt 1 ]]; then
+            echo "Lỗi: build_number phải là số nguyên dương: ${BUILD_NUM}" >&2
+            exit 1
+          fi
+          echo "app_bundle_id=${BUNDLE_ID}" >> "${GITHUB_OUTPUT}"
+          echo "build_number=${BUILD_NUM}" >> "${GITHUB_OUTPUT}"
+          ARTIFACT_SUFFIX="unsigned"
+          if [[ "${{ inputs.signing_mode }}" == "ad_hoc" ]]; then
+            ARTIFACT_SUFFIX="ad-hoc"
+          fi
+          echo "artifact_name=KeyCrew-${ARTIFACT_SUFFIX}-${BUILD_NUM}" >> "${GITHUB_OUTPUT}"
+          echo "ipa_file=KeyCrew-${ARTIFACT_SUFFIX}.ipa" >> "${GITHUB_OUTPUT}"
+
+      - name: Inspect macOS & Xcode toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks
+
+      - name: Generate Xcode project
+        run: bash scripts/generate-project.sh --install-if-missing
+
+      - name: Run KeyCrewCore unit tests
+        run: swift test --package-path KeyCrewCore
+
+      - name: Build, package, and verify IPA
+        env:
+          SIGNING_MODE: ${{ inputs.signing_mode }}
+          APP_BUNDLE_ID: ${{ steps.cfg.outputs.app_bundle_id }}
+          BUILD_NUMBER: ${{ steps.cfg.outputs.build_number }}
+          OUTPUT_DIR: ${{ runner.temp }}/keycrew-artifacts
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APP_PROFILE_BASE64: ${{ secrets.APP_PROFILE_BASE64 }}
+          KEYBOARD_PROFILE_BASE64: ${{ secrets.KEYBOARD_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: bash scripts/build-ipa.sh
+
+      - name: Upload IPA and SHA-256 artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.cfg.outputs.artifact_name }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/keycrew-artifacts/${{ steps.cfg.outputs.ipa_file }}
+            ${{ runner.temp }}/keycrew-artifacts/${{ steps.cfg.outputs.ipa_file }}.sha256

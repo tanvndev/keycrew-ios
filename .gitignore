@@ -1,0 +1,40 @@
+# Xcode & SwiftPM
+build/
+DerivedData/
+.build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.xcuserdatad/
+*.moved-aside
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcarchive
+*.mobileprovision
+*.p12
+*.cer
+*.key
+*.pem
+
+# macOS & Linux editor files
+.DS_Store
+*~
+*.swp
+.vscode/
+.idea/
+
+# Local generated artifacts
+artifacts/
+Payload/
+ExportOptions.plist
