@@ -20,6 +20,8 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     private let rightEyeLayer = CAShapeLayer()
     private let leftShineLayer = CAShapeLayer()
     private let rightShineLayer = CAShapeLayer()
+    private let leftEyelidLayer = CAShapeLayer()
+    private let rightEyelidLayer = CAShapeLayer()
     private let leftCheekLayer = CAShapeLayer()
     private let rightCheekLayer = CAShapeLayer()
     private let mouthLayer = CAShapeLayer()
@@ -32,11 +34,16 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     private let activeHandLayer = CAShapeLayer()
     private let impactRingLayer = CAShapeLayer()
     private let stampPool = TapStampPool(style: .explorerBoot)
+    private let sweatEffect = SweatDropsEffect()
+    private let fatigueTracker = TypingFatigueTracker()
 
     private var anchorPointInOverlay: CGPoint = .zero
     private var shoulderPointInOverlay: CGPoint = .zero
     private var scaleFactor: CGFloat = 1.0
     private var retractTimer: Timer?
+    private var recoveryTimer: Timer?
+    private var isIdleAnimationAllowed = false
+    private var currentReduceMotion = false
 
     public init() {
         rootLayer.masksToBounds = true
@@ -45,6 +52,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
 
     deinit {
         retractTimer?.invalidate()
+        recoveryTimer?.invalidate()
     }
 
     private func buildLayers() {
@@ -157,6 +165,22 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         rightShineLayer.fillColor = UIColor.white.cgColor
         bodyGroup.addSublayer(rightShineLayer)
 
+        // Top-anchored eyelids for smooth blinking & tired droop
+        MascotMotionHelpers.configureTopAnchoredEyelid(
+            leftEyelidLayer,
+            eyeRect: CGRect(x: -9.5, y: -15.3, width: 5.8, height: 7.2),
+            color: orange,
+            cornerRadius: 2.5
+        )
+        MascotMotionHelpers.configureTopAnchoredEyelid(
+            rightEyelidLayer,
+            eyeRect: CGRect(x: 3.7, y: -15.3, width: 5.8, height: 7.2),
+            color: orange,
+            cornerRadius: 2.5
+        )
+        bodyGroup.addSublayer(leftEyelidLayer)
+        bodyGroup.addSublayer(rightEyelidLayer)
+
         // Open cheerful smile
         let smile = UIBezierPath()
         smile.move(to: CGPoint(x: -4.2, y: -8.0))
@@ -180,6 +204,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         restRightHandLayer.lineWidth = 1.0
         bodyGroup.addSublayer(restRightHandLayer)
 
+        bodyGroup.addSublayer(sweatEffect.containerLayer)
         rootLayer.addSublayer(bodyGroup)
 
         // Elastic arm drawn over keyboard keys during active tap (non-interactive layer).
@@ -233,8 +258,12 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     }
 
     public func setIdleRunning(_ running: Bool, reduceMotion: Bool) {
+        isIdleAnimationAllowed = running
+        currentReduceMotion = reduceMotion
+        bodyGroup.removeAnimation(forKey: "idleBob")
+        leftEyelidLayer.removeAnimation(forKey: "idleBlink")
+        rightEyelidLayer.removeAnimation(forKey: "idleBlink")
         guard running, !reduceMotion else {
-            bodyGroup.removeAnimation(forKey: "idleBob")
             return
         }
 
@@ -246,6 +275,14 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         bob.repeatCount = .infinity
         bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         bodyGroup.add(bob, forKey: "idleBob")
+
+        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
+        blink.values = [0.01, 0.01, 1.0, 0.01, 0.01]
+        blink.keyTimes = [0, 0.82, 0.88, 0.94, 1.0]
+        blink.duration = 4.6
+        blink.repeatCount = .infinity
+        leftEyelidLayer.add(blink, forKey: "idleBlink")
+        rightEyelidLayer.add(blink, forKey: "idleBlink")
     }
 
     public func react(
@@ -254,10 +291,14 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         overlayBounds: CGRect,
         reduceMotion: Bool
     ) {
-        _ = overlayBounds
+        currentReduceMotion = reduceMotion
+        let fatigue = fatigueTracker.registerTap()
+        stampPool.emit(at: targetPoint, reduceMotion: reduceMotion, scale: event.kind == .spaceKey ? 1.06 : 0.94)
+
         if reduceMotion {
-            stampPool.emit(at: targetPoint, reduceMotion: true, scale: 0.92)
+            MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: fatigue > 0.4 ? 0.45 : 0.01)
             triggerImpactRing(at: targetPoint, duration: 0.16, maxScale: 1.0)
+            scheduleRecovery(delay: 1.2)
             return
         }
 
@@ -266,8 +307,46 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         armFillLayer.removeAllAnimations()
         activeHandLayer.removeAllAnimations()
         bodyGroup.removeAnimation(forKey: "bodyRecoil")
+        if fatigue > 0.2 {
+            leftEyelidLayer.removeAnimation(forKey: "idleBlink")
+            rightEyelidLayer.removeAnimation(forKey: "idleBlink")
+        }
 
-        let start = shoulderPointInOverlay
+        // Lunge torso toward far keys so Tí Dẻo visibly reaches with effort.
+        let lunge = MascotMotionHelpers.lungeX(
+            targetX: targetPoint.x,
+            homeX: anchorPointInOverlay.x,
+            overlayWidth: overlayBounds.width
+        )
+        let currentPos = bodyGroup.presentation()?.position ?? bodyGroup.position
+        let lungePos = CGPoint(x: lunge.x, y: anchorPointInOverlay.y + (lunge.isFar ? 2.5 : 1.0))
+        let lungeAnim = CABasicAnimation(keyPath: "position")
+        lungeAnim.fromValue = currentPos
+        lungeAnim.toValue = lungePos
+        lungeAnim.duration = lunge.isFar ? 0.12 : 0.08
+        lungeAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bodyGroup.position = lungePos
+        CATransaction.commit()
+        bodyGroup.add(lungeAnim, forKey: "bodyLunge")
+
+        // Smooth eye gaze toward tapped key.
+        let glanceX = max(-1.6, min(1.6, (targetPoint.x - lunge.x) / 130.0))
+        let glanceY = max(-0.5, min(1.3, (targetPoint.y - anchorPointInOverlay.y) / 140.0))
+        MascotMotionHelpers.animateGaze(
+            layers: [leftEyeLayer, rightEyeLayer, leftShineLayer, rightShineLayer],
+            to: CGSize(width: glanceX, height: glanceY),
+            duration: 0.15
+        )
+
+        // Tired droopy eyelids + sweat burst when typing fast.
+        let droop: CGFloat = fatigue > 0.2 ? (0.28 + fatigue * 0.30) : 0.01
+        MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: droop, duration: 0.18)
+        sweatEffect.emitIfTired(fatigue: fatigue, reduceMotion: false)
+
+        let start = CGPoint(x: lunge.x - 10 * scaleFactor, y: lungePos.y + 4 * scaleFactor)
+        shoulderPointInOverlay = start
         // Curve gently so the stretching arm looks bouncy and elastic.
         let control = CGPoint(
             x: start.x * 0.55 + targetPoint.x * 0.45,
@@ -295,7 +374,6 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         restLeftHandLayer.opacity = 0.25
         CATransaction.commit()
 
-        // Snap arm out quickly so it tracks the exact key hit without delaying input.
         let extend = CABasicAnimation(keyPath: "strokeEnd")
         extend.fromValue = 0.0
         extend.toValue = 1.0
@@ -310,33 +388,78 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         handPop.duration = 0.12
         activeHandLayer.add(handPop, forKey: "handPop")
 
-        // Subtle torso lean toward the tap direction.
-        let tilt: CGFloat = targetPoint.x < anchorPointInOverlay.x ? -0.09 : 0.07
+        let tilt: CGFloat = lunge.isFar ? (targetPoint.x < lunge.x ? -0.14 : 0.11) : (targetPoint.x < lunge.x ? -0.09 : 0.07)
         let recoil = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         recoil.values = [0.0, tilt, 0.0]
         recoil.keyTimes = [0.0, 0.3, 1.0]
         recoil.duration = 0.22
         bodyGroup.add(recoil, forKey: "bodyRecoil")
 
-        stampPool.emit(at: targetPoint, reduceMotion: false, scale: event.kind == .spaceKey ? 1.06 : 0.94)
         triggerImpactRing(at: targetPoint, duration: 0.24, maxScale: 1.3)
 
-        // Retract promptly so letters are never obscured during reading or typing.
         retractTimer = Timer.scheduledTimer(withTimeInterval: 0.11, repeats: false) { [weak self] _ in
             self?.animateRetract()
         }
+        scheduleRecovery(delay: fatigue > 0.35 ? 1.35 : 0.48)
     }
 
     public func stopAllAnimations() {
         retractTimer?.invalidate()
         retractTimer = nil
+        recoveryTimer?.invalidate()
+        recoveryTimer = nil
+        fatigueTracker.reset()
+        sweatEffect.stopAll()
         stampPool.stopAll()
         bodyGroup.removeAllAnimations()
+        leftEyeLayer.removeAllAnimations()
+        rightEyeLayer.removeAllAnimations()
+        leftShineLayer.removeAllAnimations()
+        rightShineLayer.removeAllAnimations()
+        leftEyelidLayer.removeAllAnimations()
+        rightEyelidLayer.removeAllAnimations()
         armOutlineLayer.removeAllAnimations()
         armFillLayer.removeAllAnimations()
         activeHandLayer.removeAllAnimations()
         impactRingLayer.removeAllAnimations()
         hideElasticArmImmediately()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bodyGroup.position = anchorPointInOverlay
+        leftEyelidLayer.transform = CATransform3DMakeScale(1.0, 0.01, 1.0)
+        rightEyelidLayer.transform = CATransform3DMakeScale(1.0, 0.01, 1.0)
+        CATransaction.commit()
+    }
+
+    private func scheduleRecovery(delay: TimeInterval) {
+        recoveryTimer?.invalidate()
+        recoveryTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            let homeMove = CABasicAnimation(keyPath: "position")
+            homeMove.fromValue = self.bodyGroup.presentation()?.position ?? self.bodyGroup.position
+            homeMove.toValue = self.anchorPointInOverlay
+            homeMove.duration = 0.34
+            homeMove.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.bodyGroup.position = self.anchorPointInOverlay
+            CATransaction.commit()
+            self.bodyGroup.add(homeMove, forKey: "bodyLunge")
+
+            MascotMotionHelpers.animateGaze(
+                layers: [self.leftEyeLayer, self.rightEyeLayer, self.leftShineLayer, self.rightShineLayer],
+                to: .zero,
+                duration: 0.28
+            )
+            MascotMotionHelpers.setEyelidDroop(
+                layers: [self.leftEyelidLayer, self.rightEyelidLayer],
+                amount: 0.01,
+                duration: 0.36
+            )
+            if self.isIdleAnimationAllowed && !self.currentReduceMotion {
+                self.setIdleRunning(true, reduceMotion: false)
+            }
+        }
     }
 
     public func updateAppearance(isDark: Bool) {

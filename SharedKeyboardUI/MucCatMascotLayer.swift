@@ -31,17 +31,28 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     private let rightPawLayer = CAShapeLayer()
     private let leftToeLayer = CAShapeLayer()
     private let rightToeLayer = CAShapeLayer()
+    private let leftArmLayer = CAShapeLayer()
+    private let rightArmLayer = CAShapeLayer()
     private let rippleLayer = CAShapeLayer()
     private let stampPool = TapStampPool(style: .catPaw)
+    private let sweatEffect = SweatDropsEffect()
+    private let fatigueTracker = TypingFatigueTracker()
 
     private var anchorPointInOverlay: CGPoint = .zero
     private var leftPawRestCenter: CGPoint = .zero
     private var rightPawRestCenter: CGPoint = .zero
     private var scaleFactor: CGFloat = 1.0
+    private var returnHomeTimer: Timer?
+    private var isIdleAnimationAllowed = false
+    private var currentReduceMotion = false
 
     public init() {
         rootLayer.masksToBounds = true
         buildLayers()
+    }
+
+    deinit {
+        returnHomeTimer?.invalidate()
     }
 
     private func buildLayers() {
@@ -165,15 +176,12 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         rightShineLayer.fillColor = UIColor.white.cgColor
         catGroup.addSublayer(rightShineLayer)
 
-        // Blink eyelids
-        leftEyelidLayer.path = UIBezierPath(roundedRect: CGRect(x: -12.0, y: -17.0, width: 9.5, height: 9.0), cornerRadius: 4).cgPath
-        leftEyelidLayer.fillColor = furColor
-        leftEyelidLayer.opacity = 0
+        // Blink & tired droop eyelids anchored at each eye's top edge
+        let leftEyeRect = CGRect(x: -12.0, y: -17.0, width: 9.5, height: 9.0)
+        let rightEyeRect = CGRect(x: 2.5, y: -17.0, width: 9.5, height: 9.0)
+        MascotMotionHelpers.configureTopAnchoredEyelid(leftEyelidLayer, eyeRect: leftEyeRect, color: furColor, cornerRadius: 3.5)
+        MascotMotionHelpers.configureTopAnchoredEyelid(rightEyelidLayer, eyeRect: rightEyeRect, color: furColor, cornerRadius: 3.5)
         catGroup.addSublayer(leftEyelidLayer)
-
-        rightEyelidLayer.path = UIBezierPath(roundedRect: CGRect(x: 2.5, y: -17.0, width: 9.5, height: 9.0), cornerRadius: 4).cgPath
-        rightEyelidLayer.fillColor = furColor
-        rightEyelidLayer.opacity = 0
         catGroup.addSublayer(rightEyelidLayer)
 
         // Nose & smile
@@ -216,7 +224,23 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         scarfFrontLayer.lineWidth = 0.8
         catGroup.addSublayer(scarfFrontLayer)
 
+        catGroup.addSublayer(sweatEffect.containerLayer)
         rootLayer.addSublayer(catGroup)
+
+        // Stretchy fur arms connecting shoulders to paws when reaching far keys
+        leftArmLayer.fillColor = UIColor.clear.cgColor
+        leftArmLayer.strokeColor = furColor
+        leftArmLayer.lineWidth = 10.5
+        leftArmLayer.lineCap = .round
+        leftArmLayer.opacity = 0
+        rootLayer.addSublayer(leftArmLayer)
+
+        rightArmLayer.fillColor = UIColor.clear.cgColor
+        rightArmLayer.strokeColor = furColor
+        rightArmLayer.lineWidth = 10.5
+        rightArmLayer.lineCap = .round
+        rightArmLayer.opacity = 0
+        rootLayer.addSublayer(rightArmLayer)
 
         // Paws live in rootLayer so they can reach cleanly down over the keyboard rim.
         configurePaw(leftPawLayer, toeLayer: leftToeLayer, furColor: furColor, furOutline: furOutline, pinkColor: pinkColor)
@@ -285,6 +309,8 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     }
 
     public func setIdleRunning(_ running: Bool, reduceMotion: Bool) {
+        isIdleAnimationAllowed = running
+        currentReduceMotion = reduceMotion
         removeIdleAnimations()
         guard running, !reduceMotion else {
             return
@@ -300,10 +326,10 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         wag.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         tailLayer.add(wag, forKey: "idleTail")
 
-        // Subtle periodic blink
-        let blink = CAKeyframeAnimation(keyPath: "opacity")
-        blink.values = [0, 0, 0, 1, 0, 0]
-        blink.keyTimes = [0, 0.72, 0.84, 0.88, 0.92, 1.0]
+        // Subtle periodic blink using top-down scale.y (works harmoniously with tired droop!)
+        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
+        blink.values = [0.01, 0.01, 1.0, 0.01, 0.01]
+        blink.keyTimes = [0, 0.80, 0.86, 0.92, 1.0]
         blink.duration = 4.2
         blink.repeatCount = .infinity
         leftEyelidLayer.add(blink, forKey: "idleBlink")
@@ -316,64 +342,124 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         overlayBounds: CGRect,
         reduceMotion: Bool
     ) {
+        currentReduceMotion = reduceMotion
+        let fatigue = fatigueTracker.registerTap()
+        stampPool.emit(at: targetPoint, reduceMotion: reduceMotion, scale: event.kind == .spaceKey ? 1.08 : 0.95)
+
         if reduceMotion {
-            // Minimal, non-vestibular visual cue only.
-            stampPool.emit(at: targetPoint, reduceMotion: true, scale: 0.92)
+            MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: fatigue > 0.4 ? 0.45 : 0.01)
             triggerRipple(at: targetPoint, duration: 0.16, maxScale: 1.0)
+            scheduleRecovery(delay: 1.2)
             return
         }
 
-        // Cancel in-flight reactions so rapid typing never queues up laggy motion.
-        leftPawLayer.removeAnimation(forKey: "pawTap")
-        rightPawLayer.removeAnimation(forKey: "pawTap")
-        catGroup.removeAnimation(forKey: "headReact")
-        leftPupilLayer.removeAnimation(forKey: "pupilLook")
-        rightPupilLayer.removeAnimation(forKey: "pupilLook")
+        // Smoothly pause periodic full blink when typing fast so droopy tired eyes read clearly.
+        if fatigue > 0.2 {
+            leftEyelidLayer.removeAnimation(forKey: "idleBlink")
+            rightEyelidLayer.removeAnimation(forKey: "idleBlink")
+        }
 
-        let dx = targetPoint.x - anchorPointInOverlay.x
-        let dy = max(8, targetPoint.y - anchorPointInOverlay.y)
-        let glanceX = max(-2.2, min(2.2, dx / 120.0))
-        let glanceY = max(-0.8, min(1.5, dy / 140.0))
-        animatePupilGlance(x: glanceX, y: glanceY)
+        // Lunge body smoothly toward far keys so Mực clearly stretches to reach them!
+        let lunge = MascotMotionHelpers.lungeX(
+            targetX: targetPoint.x,
+            homeX: anchorPointInOverlay.x,
+            overlayWidth: overlayBounds.width
+        )
+        let currentCatPos = catGroup.presentation()?.position ?? catGroup.position
+        let lungePoint = CGPoint(x: lunge.x, y: anchorPointInOverlay.y + (lunge.isFar ? 2.5 : 1.5))
+
+        catGroup.removeAnimation(forKey: "headReact")
+        let lungeMove = CABasicAnimation(keyPath: "position")
+        lungeMove.fromValue = currentCatPos
+        lungeMove.toValue = lungePoint
+        lungeMove.duration = lunge.isFar ? 0.12 : 0.09
+        lungeMove.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        catGroup.position = lungePoint
+        CATransaction.commit()
+        catGroup.add(lungeMove, forKey: "headReact")
+
+        let leanAngle: CGFloat = max(-0.14, min(0.14, (targetPoint.x - lunge.x) / 900.0))
+        let lean = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        lean.values = [0.0, leanAngle, 0.0]
+        lean.keyTimes = [0.0, 0.35, 1.0]
+        lean.duration = lunge.isFar ? 0.28 : 0.20
+        lean.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        catGroup.add(lean, forKey: "leanReact")
+
+        // Smooth fluid eye tracking (pupil + highlight move together!)
+        let dx = targetPoint.x - lunge.x
+        let dy = max(6, targetPoint.y - anchorPointInOverlay.y)
+        let glanceX = max(-2.2, min(2.2, dx / 110.0))
+        let glanceY = max(-0.6, min(1.8, dy / 120.0))
+        MascotMotionHelpers.animateGaze(
+            layers: [leftPupilLayer, rightPupilLayer, leftShineLayer, rightShineLayer],
+            to: CGSize(width: glanceX, height: glanceY),
+            duration: 0.15
+        )
+
+        // Tired half-closed eyelids + sweat burst when typing rapidly!
+        let droopAmount: CGFloat = fatigue > 0.2 ? (0.28 + fatigue * 0.30) : 0.01
+        MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: droopAmount, duration: 0.18)
+        sweatEffect.emitIfTired(fatigue: fatigue, reduceMotion: false)
+
+        // Fast typing accelerates tail wag slightly for extra charm.
+        tailLayer.speed = Float(1.0 + fatigue * 1.4)
+
+        // Compute dynamic shoulder origins based on lunged body position.
+        let leftShoulder = CGPoint(x: lunge.x - 14 * scaleFactor, y: leftPawRestCenter.y)
+        let rightShoulder = CGPoint(x: lunge.x + 14 * scaleFactor, y: rightPawRestCenter.y)
 
         switch event.kind {
         case .spaceKey:
-            animatePawTap(leftPawLayer, from: leftPawRestCenter, offsetX: -6, offsetY: 16)
-            animatePawTap(rightPawLayer, from: rightPawRestCenter, offsetX: 6, offsetY: 16)
-            animateHeadBounce(tilt: 0.0, dropY: 3.0, duration: 0.22)
+            animateConnectedPawReach(paw: leftPawLayer, arm: leftArmLayer, from: leftShoulder, to: CGPoint(x: targetPoint.x - 14, y: targetPoint.y), isFar: lunge.isFar)
+            animateConnectedPawReach(paw: rightPawLayer, arm: rightArmLayer, from: rightShoulder, to: CGPoint(x: targetPoint.x + 14, y: targetPoint.y), isFar: lunge.isFar)
         case .deleteKey:
-            animatePawTap(rightPawLayer, from: rightPawRestCenter, offsetX: 12, offsetY: 12)
-            animateHeadBounce(tilt: 0.11, dropY: 2.0, duration: 0.18)
+            animateConnectedPawReach(paw: rightPawLayer, arm: rightArmLayer, from: rightShoulder, to: targetPoint, isFar: lunge.isFar)
         case .returnKey:
-            animateHeadBounce(tilt: -0.06, dropY: 4.0, duration: 0.24)
-            animatePawTap(rightPawLayer, from: rightPawRestCenter, offsetX: 8, offsetY: 14)
+            animateConnectedPawReach(paw: rightPawLayer, arm: rightArmLayer, from: rightShoulder, to: targetPoint, isFar: lunge.isFar)
         case .tapKey, .utilityKey:
             let reachLeft = dx < 0
             let chosenPaw = reachLeft ? leftPawLayer : rightPawLayer
-            let rest = reachLeft ? leftPawRestCenter : rightPawRestCenter
-            // Keep paw reach lively and proportional without obscuring keys too long.
-            let maxReachX: CGFloat = min(92, max(28, overlayBounds.width * 0.26))
-            let maxReachY: CGFloat = min(46, overlayBounds.height * 0.24)
-            let clampedDX = max(-maxReachX, min(maxReachX, (targetPoint.x - rest.x) * 0.55))
-            let clampedDY = max(8, min(maxReachY, (targetPoint.y - rest.y) * 0.34))
-            animatePawTap(chosenPaw, from: rest, offsetX: clampedDX, offsetY: clampedDY)
-            animateHeadBounce(tilt: reachLeft ? -0.07 : 0.07, dropY: 1.8, duration: 0.18)
+            let chosenArm = reachLeft ? leftArmLayer : rightArmLayer
+            let chosenShoulder = reachLeft ? leftShoulder : rightShoulder
+            animateConnectedPawReach(paw: chosenPaw, arm: chosenArm, from: chosenShoulder, to: targetPoint, isFar: lunge.isFar)
         }
 
-        stampPool.emit(at: targetPoint, reduceMotion: false, scale: event.kind == .spaceKey ? 1.08 : 0.95)
         triggerRipple(at: targetPoint, duration: 0.22, maxScale: 1.25)
+        scheduleRecovery(delay: fatigue > 0.35 ? 1.35 : 0.45)
     }
 
     public func stopAllAnimations() {
+        returnHomeTimer?.invalidate()
+        returnHomeTimer = nil
+        fatigueTracker.reset()
+        sweatEffect.stopAll()
         removeIdleAnimations()
         stampPool.stopAll()
         leftPawLayer.removeAllAnimations()
         rightPawLayer.removeAllAnimations()
+        leftArmLayer.removeAllAnimations()
+        rightArmLayer.removeAllAnimations()
         catGroup.removeAllAnimations()
         leftPupilLayer.removeAllAnimations()
         rightPupilLayer.removeAllAnimations()
+        leftShineLayer.removeAllAnimations()
+        rightShineLayer.removeAllAnimations()
         rippleLayer.removeAllAnimations()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         rippleLayer.opacity = 0
+        leftArmLayer.opacity = 0
+        rightArmLayer.opacity = 0
+        tailLayer.speed = 1.0
+        catGroup.position = anchorPointInOverlay
+        leftPawLayer.position = leftPawRestCenter
+        rightPawLayer.position = rightPawRestCenter
+        leftEyelidLayer.transform = CATransform3DMakeScale(1.0, 0.01, 1.0)
+        rightEyelidLayer.transform = CATransform3DMakeScale(1.0, 0.01, 1.0)
+        CATransaction.commit()
     }
 
     public func updateAppearance(isDark: Bool) {
@@ -393,44 +479,84 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         rightEyelidLayer.removeAnimation(forKey: "idleBlink")
     }
 
-    private func animatePawTap(_ paw: CALayer, from rest: CGPoint, offsetX: CGFloat, offsetY: CGFloat) {
-        let target = CGPoint(x: rest.x + offsetX, y: rest.y + offsetY)
-        let anim = CAKeyframeAnimation(keyPath: "position")
-        anim.values = [rest, target, rest]
-        anim.keyTimes = [0.0, 0.35, 1.0]
-        anim.duration = 0.22
-        anim.timingFunctions = [
+    private func animateConnectedPawReach(paw: CALayer, arm: CAShapeLayer, from shoulder: CGPoint, to target: CGPoint, isFar: Bool) {
+        paw.removeAnimation(forKey: "pawTap")
+        arm.removeAnimation(forKey: "armReach")
+
+        let control = CGPoint(
+            x: shoulder.x * 0.55 + target.x * 0.45,
+            y: min(shoulder.y, target.y) + abs(target.y - shoulder.y) * 0.16
+        )
+        let armPath = UIBezierPath()
+        armPath.move(to: shoulder)
+        armPath.addQuadCurve(to: target, controlPoint: control)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        arm.path = armPath.cgPath
+        arm.opacity = 0.0
+        paw.position = shoulder
+        CATransaction.commit()
+
+        let duration: CFTimeInterval = isFar ? 0.26 : 0.21
+
+        let armStroke = CAKeyframeAnimation(keyPath: "strokeEnd")
+        armStroke.values = [0.0, 1.0, 0.0]
+        armStroke.keyTimes = [0.0, 0.34, 1.0]
+
+        let armFade = CAKeyframeAnimation(keyPath: "opacity")
+        armFade.values = [0.95, 0.98, 0.0]
+        armFade.keyTimes = [0.0, 0.42, 1.0]
+
+        let armGroup = CAAnimationGroup()
+        armGroup.animations = [armStroke, armFade]
+        armGroup.duration = duration
+        armGroup.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        arm.add(armGroup, forKey: "armReach")
+
+        let pawAnim = CAKeyframeAnimation(keyPath: "position")
+        pawAnim.values = [shoulder, target, shoulder]
+        pawAnim.keyTimes = [0.0, 0.34, 1.0]
+        pawAnim.duration = duration
+        pawAnim.timingFunctions = [
             CAMediaTimingFunction(name: .easeOut),
             CAMediaTimingFunction(name: .easeInEaseOut)
         ]
-        paw.add(anim, forKey: "pawTap")
+        paw.add(pawAnim, forKey: "pawTap")
     }
 
-    private func animateHeadBounce(tilt: CGFloat, dropY: CGFloat, duration: CFTimeInterval) {
-        let group = CAAnimationGroup()
-        group.duration = duration
+    private func scheduleRecovery(delay: TimeInterval) {
+        returnHomeTimer?.invalidate()
+        returnHomeTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            let homeMove = CABasicAnimation(keyPath: "position")
+            homeMove.fromValue = self.catGroup.presentation()?.position ?? self.catGroup.position
+            homeMove.toValue = self.anchorPointInOverlay
+            homeMove.duration = 0.34
+            homeMove.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.catGroup.position = self.anchorPointInOverlay
+            self.leftPawLayer.position = self.leftPawRestCenter
+            self.rightPawLayer.position = self.rightPawRestCenter
+            self.tailLayer.speed = 1.0
+            CATransaction.commit()
+            self.catGroup.add(homeMove, forKey: "headReact")
 
-        let rot = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-        rot.values = [0, tilt, 0]
-        rot.keyTimes = [0, 0.35, 1.0]
-
-        let move = CAKeyframeAnimation(keyPath: "position.y")
-        move.values = [anchorPointInOverlay.y, anchorPointInOverlay.y + dropY, anchorPointInOverlay.y]
-        move.keyTimes = [0, 0.35, 1.0]
-
-        group.animations = [rot, move]
-        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        catGroup.add(group, forKey: "headReact")
-    }
-
-    private func animatePupilGlance(x: CGFloat, y: CGFloat) {
-        let anim = CAKeyframeAnimation(keyPath: "transform.translation")
-        let offset = CGSize(width: x, height: y)
-        anim.values = [CGSize.zero, offset, CGSize.zero]
-        anim.keyTimes = [0, 0.25, 1.0]
-        anim.duration = 0.32
-        leftPupilLayer.add(anim, forKey: "pupilLook")
-        rightPupilLayer.add(anim, forKey: "pupilLook")
+            MascotMotionHelpers.animateGaze(
+                layers: [self.leftPupilLayer, self.rightPupilLayer, self.leftShineLayer, self.rightShineLayer],
+                to: .zero,
+                duration: 0.28
+            )
+            MascotMotionHelpers.setEyelidDroop(
+                layers: [self.leftEyelidLayer, self.rightEyelidLayer],
+                amount: 0.01,
+                duration: 0.36
+            )
+            if self.isIdleAnimationAllowed && !self.currentReduceMotion {
+                self.setIdleRunning(true, reduceMotion: false)
+            }
+        }
     }
 
     private func triggerRipple(at point: CGPoint, duration: CFTimeInterval, maxScale: CGFloat) {

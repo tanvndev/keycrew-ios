@@ -24,6 +24,8 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
     private let rightPupilLayer = CAShapeLayer()
     private let leftShineLayer = CAShapeLayer()
     private let rightShineLayer = CAShapeLayer()
+    private let leftEyelidLayer = CAShapeLayer()
+    private let rightEyelidLayer = CAShapeLayer()
     private let browsAndScarLayer = CAShapeLayer()
     private let smileLayer = CAShapeLayer()
     private let bangsLayer = CAShapeLayer()
@@ -40,11 +42,16 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
     private let fistKnucklesLayer = CAShapeLayer()
     private let impactRingLayer = CAShapeLayer()
     private let stampPool = TapStampPool(style: .strawSandal)
+    private let sweatEffect = SweatDropsEffect()
+    private let fatigueTracker = TypingFatigueTracker()
 
     private var anchorPointInOverlay: CGPoint = .zero
     private var shoulderPointInOverlay: CGPoint = .zero
     private var scaleFactor: CGFloat = 1.0
     private var retractTimer: Timer?
+    private var recoveryTimer: Timer?
+    private var isIdleAnimationAllowed = false
+    private var currentReduceMotion = false
 
     public init() {
         rootLayer.masksToBounds = true
@@ -53,6 +60,7 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
 
     deinit {
         retractTimer?.invalidate()
+        recoveryTimer?.invalidate()
     }
 
     private func buildLayers() {
@@ -212,6 +220,22 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
         rightShineLayer.fillColor = UIColor.white.cgColor
         bodyGroup.addSublayer(rightShineLayer)
 
+        // Top-anchored eyelids for natural blink & tired half-closed expression
+        MascotMotionHelpers.configureTopAnchoredEyelid(
+            leftEyelidLayer,
+            eyeRect: CGRect(x: -10.1, y: -16.8, width: 8.0, height: 7.8),
+            color: skin,
+            cornerRadius: 3.2
+        )
+        MascotMotionHelpers.configureTopAnchoredEyelid(
+            rightEyelidLayer,
+            eyeRect: CGRect(x: 2.1, y: -16.8, width: 8.0, height: 7.8),
+            color: skin,
+            cornerRadius: 3.2
+        )
+        bodyGroup.addSublayer(leftEyelidLayer)
+        bodyGroup.addSublayer(rightEyelidLayer)
+
         // 8. Eyebrows, nose hint, and iconic scar under left eye
         let details = UIBezierPath()
         // Left & right eyebrows
@@ -285,6 +309,7 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
         hatRibbonLayer.transform = CATransform3DMakeRotation(-0.07, 0, 0, 1)
         bodyGroup.addSublayer(hatRibbonLayer)
 
+        bodyGroup.addSublayer(sweatEffect.containerLayer)
         rootLayer.addSublayer(bodyGroup)
 
         // 11. Rubber-stretching arm layers (drawn above keys, strictly non-interactive)
@@ -355,7 +380,11 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
     }
 
     public func setIdleRunning(_ running: Bool, reduceMotion: Bool) {
+        isIdleAnimationAllowed = running
+        currentReduceMotion = reduceMotion
         bodyGroup.removeAnimation(forKey: "idleBob")
+        leftEyelidLayer.removeAnimation(forKey: "idleBlink")
+        rightEyelidLayer.removeAnimation(forKey: "idleBlink")
         guard running, !reduceMotion else {
             return
         }
@@ -368,6 +397,14 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
         bob.repeatCount = .infinity
         bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         bodyGroup.add(bob, forKey: "idleBob")
+
+        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
+        blink.values = [0.01, 0.01, 1.0, 0.01, 0.01]
+        blink.keyTimes = [0, 0.80, 0.86, 0.92, 1.0]
+        blink.duration = 4.4
+        blink.repeatCount = .infinity
+        leftEyelidLayer.add(blink, forKey: "idleBlink")
+        rightEyelidLayer.add(blink, forKey: "idleBlink")
     }
 
     public func react(
@@ -376,10 +413,14 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
         overlayBounds: CGRect,
         reduceMotion: Bool
     ) {
-        _ = overlayBounds
+        currentReduceMotion = reduceMotion
+        let fatigue = fatigueTracker.registerTap()
+        stampPool.emit(at: targetPoint, reduceMotion: reduceMotion, scale: event.kind == .spaceKey ? 1.08 : 0.95)
+
         if reduceMotion {
-            stampPool.emit(at: targetPoint, reduceMotion: true, scale: 0.92)
+            MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: fatigue > 0.4 ? 0.45 : 0.01)
             triggerImpactRing(at: targetPoint, duration: 0.16, maxScale: 1.0)
+            scheduleRecovery(delay: 1.2)
             return
         }
 
@@ -388,15 +429,36 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
         armFillLayer.removeAllAnimations()
         fistGroup.removeAllAnimations()
         bodyGroup.removeAnimation(forKey: "bodyRecoil")
-        leftPupilLayer.removeAnimation(forKey: "pupilLook")
-        rightPupilLayer.removeAnimation(forKey: "pupilLook")
+        if fatigue > 0.2 {
+            leftEyelidLayer.removeAnimation(forKey: "idleBlink")
+            rightEyelidLayer.removeAnimation(forKey: "idleBlink")
+        }
 
-        let start = shoulderPointInOverlay
+        // Lunge body smoothly toward far keys so Luffy visibly leans in to punch distant keys!
+        let lunge = MascotMotionHelpers.lungeX(
+            targetX: targetPoint.x,
+            homeX: anchorPointInOverlay.x,
+            overlayWidth: overlayBounds.width
+        )
+        let currentPos = bodyGroup.presentation()?.position ?? bodyGroup.position
+        let lungePos = CGPoint(x: lunge.x, y: anchorPointInOverlay.y + (lunge.isFar ? 2.5 : 1.0))
+        let lungeAnim = CABasicAnimation(keyPath: "position")
+        lungeAnim.fromValue = currentPos
+        lungeAnim.toValue = lungePos
+        lungeAnim.duration = lunge.isFar ? 0.12 : 0.08
+        lungeAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bodyGroup.position = lungePos
+        CATransaction.commit()
+        bodyGroup.add(lungeAnim, forKey: "bodyLunge")
+
+        let start = CGPoint(x: lunge.x - 11 * scaleFactor, y: lungePos.y + 4 * scaleFactor)
+        shoulderPointInOverlay = start
         let dx = targetPoint.x - start.x
         let dy = targetPoint.y - start.y
         let angle = atan2(dy, dx)
 
-        // Subtle Gomu-style arc so the punch feels dynamic and elastic.
         let control = CGPoint(
             x: start.x * 0.52 + targetPoint.x * 0.48,
             y: min(start.y, targetPoint.y) + abs(dy) * 0.12
@@ -438,34 +500,42 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
         fistPop.duration = 0.11
         fistGroup.add(fistPop, forKey: "fistPop")
 
-        // Subtle body lean and pupil glance toward the target key.
-        let tilt: CGFloat = targetPoint.x < anchorPointInOverlay.x ? -0.10 : 0.08
+        let tilt: CGFloat = lunge.isFar ? (targetPoint.x < lunge.x ? -0.15 : 0.12) : (targetPoint.x < lunge.x ? -0.10 : 0.08)
         let recoil = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         recoil.values = [0.0, tilt, 0.0]
         recoil.keyTimes = [0.0, 0.28, 1.0]
         recoil.duration = 0.21
         bodyGroup.add(recoil, forKey: "bodyRecoil")
 
-        let glanceX = max(-1.6, min(1.6, (targetPoint.x - anchorPointInOverlay.x) / 140.0))
-        let glanceY = max(-0.6, min(1.2, (targetPoint.y - anchorPointInOverlay.y) / 150.0))
-        let look = CAKeyframeAnimation(keyPath: "transform.translation")
-        look.values = [CGSize.zero, CGSize(width: glanceX, height: glanceY), CGSize.zero]
-        look.keyTimes = [0.0, 0.25, 1.0]
-        look.duration = 0.28
-        leftPupilLayer.add(look, forKey: "pupilLook")
-        rightPupilLayer.add(look, forKey: "pupilLook")
+        // Smooth fluid eye gaze (pupil + highlight glide together toward target key).
+        let glanceX = max(-1.8, min(1.8, (targetPoint.x - lunge.x) / 130.0))
+        let glanceY = max(-0.6, min(1.3, (targetPoint.y - anchorPointInOverlay.y) / 140.0))
+        MascotMotionHelpers.animateGaze(
+            layers: [leftPupilLayer, rightPupilLayer, leftShineLayer, rightShineLayer],
+            to: CGSize(width: glanceX, height: glanceY),
+            duration: 0.15
+        )
 
-        stampPool.emit(at: targetPoint, reduceMotion: false, scale: event.kind == .spaceKey ? 1.08 : 0.95)
+        // Tired half-closed eyelids + sweat drops on rapid typing!
+        let droop: CGFloat = fatigue > 0.2 ? (0.28 + fatigue * 0.30) : 0.01
+        MascotMotionHelpers.setEyelidDroop(layers: [leftEyelidLayer, rightEyelidLayer], amount: droop, duration: 0.18)
+        sweatEffect.emitIfTired(fatigue: fatigue, reduceMotion: false)
+
         triggerImpactRing(at: targetPoint, duration: 0.22, maxScale: 1.32)
 
         retractTimer = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: false) { [weak self] _ in
             self?.animateRetract()
         }
+        scheduleRecovery(delay: fatigue > 0.35 ? 1.35 : 0.48)
     }
 
     public func stopAllAnimations() {
         retractTimer?.invalidate()
         retractTimer = nil
+        recoveryTimer?.invalidate()
+        recoveryTimer = nil
+        fatigueTracker.reset()
+        sweatEffect.stopAll()
         stampPool.stopAll()
         bodyGroup.removeAllAnimations()
         armOutlineLayer.removeAllAnimations()
@@ -473,8 +543,49 @@ public final class LuffyMascotLayer: MascotLayerProtocol {
         fistGroup.removeAllAnimations()
         leftPupilLayer.removeAllAnimations()
         rightPupilLayer.removeAllAnimations()
+        leftShineLayer.removeAllAnimations()
+        rightShineLayer.removeAllAnimations()
+        leftEyelidLayer.removeAllAnimations()
+        rightEyelidLayer.removeAllAnimations()
         impactRingLayer.removeAllAnimations()
         hideRubberArmImmediately()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bodyGroup.position = anchorPointInOverlay
+        leftEyelidLayer.transform = CATransform3DMakeScale(1.0, 0.01, 1.0)
+        rightEyelidLayer.transform = CATransform3DMakeScale(1.0, 0.01, 1.0)
+        CATransaction.commit()
+    }
+
+    private func scheduleRecovery(delay: TimeInterval) {
+        recoveryTimer?.invalidate()
+        recoveryTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            let homeMove = CABasicAnimation(keyPath: "position")
+            homeMove.fromValue = self.bodyGroup.presentation()?.position ?? self.bodyGroup.position
+            homeMove.toValue = self.anchorPointInOverlay
+            homeMove.duration = 0.34
+            homeMove.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.bodyGroup.position = self.anchorPointInOverlay
+            CATransaction.commit()
+            self.bodyGroup.add(homeMove, forKey: "bodyLunge")
+
+            MascotMotionHelpers.animateGaze(
+                layers: [self.leftPupilLayer, self.rightPupilLayer, self.leftShineLayer, self.rightShineLayer],
+                to: .zero,
+                duration: 0.28
+            )
+            MascotMotionHelpers.setEyelidDroop(
+                layers: [self.leftEyelidLayer, self.rightEyelidLayer],
+                amount: 0.01,
+                duration: 0.36
+            )
+            if self.isIdleAnimationAllowed && !self.currentReduceMotion {
+                self.setIdleRunning(true, reduceMotion: false)
+            }
+        }
     }
 
     public func updateAppearance(isDark: Bool) {
