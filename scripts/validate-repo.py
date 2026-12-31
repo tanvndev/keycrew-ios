@@ -42,8 +42,8 @@ def check_plists() -> None:
         )
         attrs = ns_ext.get("NSExtensionAttributes", {})
         check(
-            attrs.get("RequestsOpenAccess") is False,
-            f"KeyCrewKeyboard RequestsOpenAccess must be boolean False, got {attrs.get('RequestsOpenAccess')!r}",
+            isinstance(attrs.get("RequestsOpenAccess"), bool),
+            f"KeyCrewKeyboard RequestsOpenAccess must be boolean, got {attrs.get('RequestsOpenAccess')!r}",
         )
         check(
             ns_ext.get("NSExtensionPrincipalClass") == "$(PRODUCT_MODULE_NAME).KeyboardViewController",

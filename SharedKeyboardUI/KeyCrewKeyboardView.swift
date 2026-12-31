@@ -3,7 +3,9 @@ import KeyCrewCore
 
 /// Low-latency UIKit keyboard shared between the `KeyCrewKeyboard` extension and the
 /// in-app live preview. Never reads clipboard, microphone, or logs typed text.
-public final class KeyCrewKeyboardView: UIView {
+public final class KeyCrewKeyboardView: UIView, UIInputViewAudioFeedback {
+    public var enableInputClicksWhenVisible: Bool { true }
+
     // MARK: - Callbacks
     public var onInsertText: ((String) -> Void)?
     public var onDeleteBackward: (() -> Void)?
@@ -34,6 +36,17 @@ public final class KeyCrewKeyboardView: UIView {
         didSet {
             if oldValue != contentType {
                 invalidateKeyViews()
+            }
+        }
+    }
+    public var isHapticHardwareAllowed: Bool = true {
+        didSet {
+            feedback.isHapticHardwareAllowed = isHapticHardwareAllowed
+            if oldValue != isHapticHardwareAllowed {
+                themeButton.menu = buildThemeMenu()
+                if isHapticHardwareAllowed && isIdleAnimationAllowed {
+                    feedback.prepare()
+                }
             }
         }
     }
@@ -74,10 +87,12 @@ public final class KeyCrewKeyboardView: UIView {
     private let keysContainer = UIView()
     private let keyCapsLayer = CALayer()
     private let keyLabelsLayer = CALayer()
+    private let spaceLanguageTagLayer = CATextLayer()
     private let globeButton = UIButton(type: .system)
     private let keyPopupView = UIView()
     private let keyPopupLabel = UILabel()
     private let mascotOverlayView = UIView()
+    private let feedback = KeyboardFeedbackController()
 
     private var mascotLayer: any MascotLayerProtocol
     private var currentPage: KeyboardPage = .letters
@@ -87,8 +102,13 @@ public final class KeyCrewKeyboardView: UIView {
     private var keyTextLayers: [String: CATextLayer] = [:]
     private var keyIconViews: [String: UIImageView] = [:]
 
-    // Active touch tracking for fast multi-touch typing
+    // Active touch & native 65ms callout/highlight linger tracking
     private var activeTouches: [UITouch: PlacedKey] = [:]
+    private var lingeringPressedKeyID: String?
+    private var keyHighlightLingerTimer: Timer?
+    private var popupTouchDownTime: TimeInterval = 0
+    private var popupHideTimer: Timer?
+    private let minimumPressVisualDuration: TimeInterval = 0.065
     private var lastShiftTapTime: TimeInterval = 0
     private var backspaceHoldTimer: Timer?
     private var backspaceRepeatTimer: Timer?
@@ -126,11 +146,19 @@ public final class KeyCrewKeyboardView: UIView {
     // MARK: - Lifecycle Hooks
     public func startActiveState() {
         isIdleAnimationAllowed = true
+        feedback.prepare()
         refreshIdleAnimation()
     }
 
     public func stopAllTimersAndAnimations() {
         isIdleAnimationAllowed = false
+        popupHideTimer?.invalidate()
+        popupHideTimer = nil
+        keyHighlightLingerTimer?.invalidate()
+        keyHighlightLingerTimer = nil
+        lingeringPressedKeyID = nil
+        keyPopupView.isHidden = true
+        setTrackpadBlankMode(false, animated: false)
         invalidateBackspaceTimers()
         invalidateSpaceTimer()
         mascotLayer.stopAllAnimations()
@@ -230,6 +258,10 @@ public final class KeyCrewKeyboardView: UIView {
         keysContainer.isUserInteractionEnabled = false
         keysContainer.layer.addSublayer(keyCapsLayer)
         keysContainer.layer.addSublayer(keyLabelsLayer)
+        spaceLanguageTagLayer.alignmentMode = .right
+        spaceLanguageTagLayer.font = UIFont.systemFont(ofSize: 10.5, weight: .medium)
+        spaceLanguageTagLayer.fontSize = 10.5
+        keysContainer.layer.addSublayer(spaceLanguageTagLayer)
         addSubview(keysContainer)
 
         // Real UIButton ONLY for system globe switcher so UIInputViewController.handleInputModeList receives genuine UIEvent.
@@ -239,23 +271,26 @@ public final class KeyCrewKeyboardView: UIView {
         globeButton.addTarget(self, action: #selector(handleGlobeEvent(_:event:)), for: .allTouchEvents)
         addSubview(globeButton)
 
-        // Key popup preview
-        keyPopupView.isUserInteractionEnabled = false
-        keyPopupView.isHidden = true
-        keyPopupView.layer.cornerRadius = 10
-        keyPopupView.layer.shadowOpacity = 0.18
-        keyPopupView.layer.shadowRadius = 4
-        keyPopupView.layer.shadowOffset = CGSize(width: 0, height: 2)
-        keyPopupLabel.textAlignment = .center
-        keyPopupLabel.font = .systemFont(ofSize: 28, weight: .medium)
-        keyPopupView.addSubview(keyPopupLabel)
-        addSubview(keyPopupView)
-
-        // Mascot animation overlay on top (strictly non-interactive & clipped to extension bounds)
+        // Mascot animation overlay (strictly non-interactive & clipped to extension bounds)
         mascotOverlayView.isUserInteractionEnabled = false
         mascotOverlayView.clipsToBounds = true
         mascotOverlayView.layer.addSublayer(mascotLayer.rootLayer)
         addSubview(mascotOverlayView)
+
+        // Native iOS 26 key callout balloon on very top so mascots/paw prints never cover it
+        keyPopupView.isUserInteractionEnabled = false
+        keyPopupView.isHidden = true
+        keyPopupView.layer.cornerRadius = 10.5
+        keyPopupView.layer.cornerCurve = .continuous
+        keyPopupView.layer.borderWidth = 0.5
+        keyPopupView.layer.shadowColor = UIColor.black.cgColor
+        keyPopupView.layer.shadowOpacity = 0.16
+        keyPopupView.layer.shadowRadius = 7.5
+        keyPopupView.layer.shadowOffset = CGSize(width: 0, height: 3)
+        keyPopupLabel.textAlignment = .center
+        keyPopupLabel.font = .systemFont(ofSize: 32, weight: .regular)
+        keyPopupView.addSubview(keyPopupLabel)
+        addSubview(keyPopupView)
 
         NotificationCenter.default.addObserver(
             self,
@@ -333,7 +368,26 @@ public final class KeyCrewKeyboardView: UIView {
     }
 
     private func buildThemeMenu() -> UIMenu {
-        let actions = KeyboardThemeID.allCases.map { theme in
+        let hapticTitle = isHapticHardwareAllowed
+            ? "Rung khi gõ phím"
+            : "Rung khi gõ (cần bật Truy cập đầy đủ)"
+        let hapticAction = UIAction(
+            title: hapticTitle,
+            image: UIImage(systemName: preferences.hapticsEnabled ? "iphone.radiowaves.left.and.right" : "iphone.slash"),
+            state: preferences.hapticsEnabled ? .on : .off
+        ) { [weak self] _ in
+            guard let self else { return }
+            var next = self.preferences
+            next.hapticsEnabled.toggle()
+            self.updatePreferences(next, notify: true)
+            if next.hapticsEnabled {
+                self.feedback.prepare()
+                self.feedback.keyDown(isFunctionKey: false, hapticsEnabled: true)
+            }
+        }
+        let feedbackSection = UIMenu(title: "", options: .displayInline, children: [hapticAction])
+
+        let themeActions = KeyboardThemeID.allCases.map { theme in
             UIAction(
                 title: theme.displayName,
                 state: preferences.themeID == theme ? .on : .off
@@ -344,7 +398,8 @@ public final class KeyCrewKeyboardView: UIView {
                 self.updatePreferences(next, notify: true)
             }
         }
-        return UIMenu(title: "Giao diện", children: actions)
+        let themeSection = UIMenu(title: "Giao diện", options: .displayInline, children: themeActions)
+        return UIMenu(title: "Tùy chọn bàn phím", children: [feedbackSection, themeSection])
     }
 
     // MARK: - Appearance & Rendering
@@ -419,8 +474,12 @@ public final class KeyCrewKeyboardView: UIView {
 
         globeButton.tintColor = keyText
 
-        keyPopupView.backgroundColor = UIColor(token: palette.keySurface)
+        keyPopupView.backgroundColor = UIColor(token: palette.popupSurface)
+        keyPopupView.layer.borderColor = UIColor(token: palette.popupBorder).cgColor
         keyPopupLabel.textColor = keyText
+
+        spaceLanguageTagLayer.foregroundColor = secondary.withAlphaComponent(0.62).cgColor
+        spaceLanguageTagLayer.string = preferences.language.shortLabel
 
         mascotLayer.updateAppearance(isDark: isDark)
         updateAllKeyVisuals()
@@ -459,7 +518,9 @@ public final class KeyCrewKeyboardView: UIView {
 
         let palette = currentPalette
         let screenScale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2.0
+        spaceLanguageTagLayer.contentsScale = screenScale
         var globeFoundFrame: CGRect?
+        var spaceFoundFrame: CGRect?
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -475,12 +536,15 @@ public final class KeyCrewKeyboardView: UIView {
                     width: frame.width,
                     height: frame.height
                 )
+            } else if placed.descriptor.kind == .space {
+                spaceFoundFrame = frame
             }
 
             let capLayer = keyCapLayers[id] ?? {
                 let layer = CALayer()
+                layer.cornerCurve = .continuous
                 layer.shadowOffset = CGSize(width: 0, height: 1)
-                layer.shadowRadius = 0.6
+                layer.shadowRadius = 0.45
                 layer.shadowOpacity = 1.0
                 keyCapsLayer.addSublayer(layer)
                 keyCapLayers[id] = layer
@@ -490,7 +554,13 @@ public final class KeyCrewKeyboardView: UIView {
             capLayer.cornerRadius = CGFloat(palette.cornerRadius)
             capLayer.shadowColor = UIColor(token: palette.keyShadow).cgColor
 
-            if let iconName = symbolName(for: placed.descriptor.kind) {
+            if placed.descriptor.kind == .space {
+                // Native iPhone spacebar is clean blank white with a subtle bottom-right language tag.
+                keyTextLayers[id]?.removeFromSuperlayer()
+                keyTextLayers.removeValue(forKey: id)
+                keyIconViews[id]?.removeFromSuperview()
+                keyIconViews.removeValue(forKey: id)
+            } else if let iconName = symbolName(for: placed.descriptor.kind, isPressed: false) {
                 keyTextLayers[id]?.removeFromSuperlayer()
                 keyTextLayers.removeValue(forKey: id)
 
@@ -507,7 +577,8 @@ public final class KeyCrewKeyboardView: UIView {
                         return iv
                     }()
                     imageView.frame = frame
-                    let cfg = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+                    let ptSize: CGFloat = placed.descriptor.kind == .returnKey ? 16.5 : 17.5
+                    let cfg = UIImage.SymbolConfiguration(pointSize: ptSize, weight: .medium)
                     imageView.image = UIImage(systemName: iconName, withConfiguration: cfg)
                 }
             } else {
@@ -525,26 +596,42 @@ public final class KeyCrewKeyboardView: UIView {
                 let fontSize: CGFloat
                 switch placed.descriptor.kind {
                 case .character:
-                    fontSize = isCompactHeight ? 18 : 21.5
-                case .space:
-                    fontSize = 14
+                    if isCompactHeight {
+                        fontSize = 18.5
+                    } else {
+                        fontSize = shiftMode.isUppercased ? 21.0 : 22.5
+                    }
                 case .returnKey, .switchPage:
-                    fontSize = 14.5
+                    fontSize = 15.5
                 default:
-                    fontSize = 15
+                    fontSize = 15.5
                 }
-                let weight: UIFont.Weight = placed.descriptor.isFunctionKey ? .medium : .regular
+                let weight: UIFont.Weight = (placed.descriptor.kind == .returnKey) ? .medium : .regular
                 textLayer.font = UIFont.systemFont(ofSize: fontSize, weight: weight)
                 textLayer.fontSize = fontSize
-                let textHeight = fontSize * 1.25
+                let textHeight = fontSize * 1.24
+                let opticalYOffset: CGFloat = (placed.descriptor.kind == .returnKey || placed.descriptor.isFunctionKey) ? 0 : -1.0
                 textLayer.frame = CGRect(
                     x: frame.minX + 2,
-                    y: frame.midY - textHeight * 0.5,
+                    y: frame.midY - textHeight * 0.5 + opticalYOffset,
                     width: max(0, frame.width - 4),
                     height: textHeight
                 )
                 textLayer.string = placed.descriptor.label
             }
+        }
+
+        if let sFrame = spaceFoundFrame {
+            spaceLanguageTagLayer.isHidden = false
+            spaceLanguageTagLayer.string = preferences.language.shortLabel
+            spaceLanguageTagLayer.frame = CGRect(
+                x: sFrame.maxX - 26,
+                y: sFrame.maxY - 15,
+                width: 20,
+                height: 13
+            )
+        } else {
+            spaceLanguageTagLayer.isHidden = true
         }
 
         CATransaction.commit()
@@ -560,7 +647,7 @@ public final class KeyCrewKeyboardView: UIView {
         rebuildAccessibilityElements()
     }
 
-    private func symbolName(for kind: KeyKind) -> String? {
+    private func symbolName(for kind: KeyKind, isPressed: Bool) -> String? {
         switch kind {
         case .shift:
             switch shiftMode {
@@ -569,16 +656,25 @@ public final class KeyCrewKeyboardView: UIView {
             case .capsLock: return "capslock.fill"
             }
         case .backspace:
-            return "delete.left"
+            return isPressed ? "delete.left.fill" : "delete.left"
         case .globe:
             return "globe"
+        case .returnKey:
+            switch returnKeyKind {
+            case .default: return "return"
+            case .done: return "checkmark"
+            default: return nil
+            }
         default:
             return nil
         }
     }
 
     private func updateAllKeyVisuals() {
-        let activeIDs = Set(activeTouches.values.map { $0.descriptor.id })
+        var activeIDs = Set(activeTouches.values.map { $0.descriptor.id })
+        if let lingering = lingeringPressedKeyID {
+            activeIDs.insert(lingering)
+        }
         let palette = currentPalette
 
         CATransaction.begin()
@@ -588,13 +684,17 @@ public final class KeyCrewKeyboardView: UIView {
             let pressed = activeIDs.contains(id)
             guard let capLayer = keyCapLayers[id] else { continue }
 
-            let isReturnAccent = (placed.descriptor.kind == .returnKey && returnKeyKind.usesAccentBackground)
+            let isReturn = (placed.descriptor.kind == .returnKey)
             let isShiftActive = (placed.descriptor.kind == .shift && shiftMode != .lower)
+            let isSpace = (placed.descriptor.kind == .space)
 
-            if isReturnAccent {
-                capLayer.backgroundColor = UIColor(token: pressed ? palette.accentPressed : palette.accent).cgColor
+            if isReturn {
+                capLayer.backgroundColor = UIColor(token: pressed ? palette.returnKeyPressed : palette.returnKeySurface).cgColor
             } else if isShiftActive {
-                capLayer.backgroundColor = UIColor(token: palette.accent).cgColor
+                capLayer.backgroundColor = UIColor(token: palette.keySurface).cgColor
+            } else if isSpace {
+                // Native iPhone spacebar flashes medium grey when pressed (#AEB3BD in Light).
+                capLayer.backgroundColor = UIColor(token: pressed ? palette.functionKeyPressed : palette.keySurface).cgColor
             } else if placed.descriptor.isFunctionKey {
                 capLayer.backgroundColor = UIColor(token: pressed ? palette.functionKeyPressed : palette.functionKeySurface).cgColor
             } else {
@@ -602,16 +702,24 @@ public final class KeyCrewKeyboardView: UIView {
             }
 
             let fgColor: UIColor
-            if isReturnAccent || isShiftActive {
-                fgColor = UIColor(token: palette.accentText)
-            } else if placed.descriptor.kind == .space {
-                fgColor = UIColor(token: palette.secondaryText)
+            if isReturn {
+                fgColor = UIColor(token: palette.returnKeyText)
+            } else if pressed, case .character = placed.descriptor.kind {
+                // Subtly dim under-key letter while the floating white balloon shows above it.
+                fgColor = UIColor(token: palette.keyText).withAlphaComponent(0.55)
             } else {
                 fgColor = UIColor(token: palette.keyText)
             }
 
             keyTextLayers[id]?.foregroundColor = fgColor.cgColor
-            keyIconViews[id]?.tintColor = fgColor
+            if let iv = keyIconViews[id] {
+                iv.tintColor = fgColor
+                if placed.descriptor.kind == .backspace,
+                   let iconName = symbolName(for: .backspace, isPressed: pressed) {
+                    let cfg = UIImage.SymbolConfiguration(pointSize: 17.5, weight: .medium)
+                    iv.image = UIImage(systemName: iconName, withConfiguration: cfg)
+                }
+            }
         }
         CATransaction.commit()
     }
@@ -681,7 +789,13 @@ public final class KeyCrewKeyboardView: UIView {
             guard let hit = layoutModel.hitTest(x: Double(pointInKeys.x), y: Double(pointInKeys.y), in: placedKeys) else { continue }
             if hit.descriptor.kind == .globe { continue }
 
+            // New touch immediately clears any previous lingering press highlight
+            keyHighlightLingerTimer?.invalidate()
+            lingeringPressedKeyID = nil
+
             activeTouches[touch] = hit
+            popupTouchDownTime = CACurrentMediaTime()
+            feedback.keyDown(isFunctionKey: hit.descriptor.isFunctionKey, hapticsEnabled: preferences.hapticsEnabled)
             showKeyPopupIfNeeded(for: hit)
             triggerMascotReaction(for: hit)
 
@@ -712,6 +826,7 @@ public final class KeyCrewKeyboardView: UIView {
                 let steps = Int(deltaX / stepWidth)
                 if steps != 0 {
                     onMoveCursor?(steps)
+                    feedback.cursorMovedStep(hapticsEnabled: preferences.hapticsEnabled)
                     spaceDragRemainder = deltaX - CGFloat(steps) * stepWidth
                     lastSpaceDragX = currentX
                 }
@@ -739,9 +854,14 @@ public final class KeyCrewKeyboardView: UIView {
             if touch == spaceTouch {
                 invalidateSpaceTimer()
                 let wasCursorMode = isSpaceCursorMode
+                if wasCursorMode {
+                    setTrackpadBlankMode(false, animated: true)
+                }
                 isSpaceCursorMode = false
                 spaceTouch = nil
-                activeTouches.removeValue(forKey: touch)
+                if let spaceHit = activeTouches.removeValue(forKey: touch) {
+                    scheduleKeyHighlightLinger(for: spaceHit.descriptor.id)
+                }
                 if !wasCursorMode {
                     onInsertText?(" ")
                     resetShiftIfTransient()
@@ -750,6 +870,7 @@ public final class KeyCrewKeyboardView: UIView {
             }
 
             guard let hit = activeTouches.removeValue(forKey: touch) else { continue }
+            scheduleKeyHighlightLinger(for: hit.descriptor.id)
             switch hit.descriptor.kind {
             case .character(let text):
                 onInsertText?(text)
@@ -769,7 +890,7 @@ public final class KeyCrewKeyboardView: UIView {
             }
         }
         if activeTouches.isEmpty {
-            hideKeyPopup()
+            scheduleKeyPopupDismiss()
         }
         updateAllKeyVisuals()
     }
@@ -778,6 +899,9 @@ public final class KeyCrewKeyboardView: UIView {
         for touch in touches {
             if touch == spaceTouch {
                 invalidateSpaceTimer()
+                if isSpaceCursorMode {
+                    setTrackpadBlankMode(false, animated: true)
+                }
                 isSpaceCursorMode = false
                 spaceTouch = nil
             }
@@ -785,7 +909,7 @@ public final class KeyCrewKeyboardView: UIView {
                 invalidateBackspaceTimers()
             }
         }
-        hideKeyPopup()
+        hideKeyPopupImmediately()
         updateAllKeyVisuals()
     }
 
@@ -818,6 +942,7 @@ public final class KeyCrewKeyboardView: UIView {
             self.notifyBackspaceHoldPulse()
             self.backspaceRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self] _ in
                 guard let self else { return }
+                self.feedback.repeatDeleteTick(hapticsEnabled: self.preferences.hapticsEnabled)
                 self.onDeleteBackward?()
                 self.notifyBackspaceHoldPulse()
             }
@@ -861,7 +986,39 @@ public final class KeyCrewKeyboardView: UIView {
             self.isSpaceCursorMode = true
             self.lastSpaceDragX = self.spaceTouch?.location(in: self).x ?? 0
             self.spaceDragRemainder = 0
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            self.setTrackpadBlankMode(true, animated: true)
+            self.feedback.trackpadActivated(hapticsEnabled: self.preferences.hapticsEnabled)
+        }
+    }
+
+    private func setTrackpadBlankMode(_ blank: Bool, animated: Bool) {
+        let targetOpacity: Float = blank ? 0.0 : 1.0
+        let targetAlpha: CGFloat = blank ? 0.0 : 1.0
+        if animated {
+            UIView.animate(withDuration: 0.14) {
+                for iv in self.keyIconViews.values {
+                    iv.alpha = targetAlpha
+                }
+                self.globeButton.alpha = targetAlpha
+            }
+            let anim = CABasicAnimation(keyPath: "opacity")
+            anim.fromValue = keyLabelsLayer.presentation()?.opacity ?? keyLabelsLayer.opacity
+            anim.toValue = targetOpacity
+            anim.duration = 0.14
+            keyLabelsLayer.opacity = targetOpacity
+            spaceLanguageTagLayer.opacity = targetOpacity
+            keyLabelsLayer.add(anim, forKey: "trackpadFade")
+            spaceLanguageTagLayer.add(anim, forKey: "trackpadFade")
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            keyLabelsLayer.opacity = targetOpacity
+            spaceLanguageTagLayer.opacity = targetOpacity
+            CATransaction.commit()
+            for iv in keyIconViews.values {
+                iv.alpha = targetAlpha
+            }
+            globeButton.alpha = targetAlpha
         }
     }
 
@@ -870,27 +1027,74 @@ public final class KeyCrewKeyboardView: UIView {
         spaceHoldTimer = nil
     }
 
-    private func showKeyPopupIfNeeded(for placed: PlacedKey) {
-        guard case .character(let text) = placed.descriptor.kind else {
-            hideKeyPopup()
+    private func scheduleKeyHighlightLinger(for keyID: String) {
+        let elapsed = CACurrentMediaTime() - popupTouchDownTime
+        let remaining = minimumPressVisualDuration - elapsed
+        guard remaining > 0.008 else {
+            if lingeringPressedKeyID == keyID {
+                lingeringPressedKeyID = nil
+            }
             return
         }
-        let popupW: CGFloat = max(44, CGFloat(placed.frame.width) + 12)
-        let popupH: CGFloat = 46
-        let centerX = CGFloat(placed.frame.midX)
-        let minX = popupW * 0.5 + 4
-        let maxX = max(minX, bounds.width - popupW * 0.5 - 4)
-        let clampedX = min(max(centerX, minX), maxX)
-        let popupY = max(4, currentStripHeight + CGFloat(placed.frame.y) - popupH - 6)
+        lingeringPressedKeyID = keyID
+        keyHighlightLingerTimer?.invalidate()
+        keyHighlightLingerTimer = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.lingeringPressedKeyID = nil
+            self.updateAllKeyVisuals()
+        }
+    }
 
+    private func showKeyPopupIfNeeded(for placed: PlacedKey) {
+        popupHideTimer?.invalidate()
+        popupHideTimer = nil
+        guard case .character(let text) = placed.descriptor.kind else {
+            hideKeyPopupImmediately()
+            return
+        }
+        let popupW: CGFloat = max(46, CGFloat(placed.frame.width) + 15)
+        let popupH: CGFloat = max(54, CGFloat(placed.frame.height) + 13)
+        let centerX = CGFloat(placed.frame.midX)
+        let minX = popupW * 0.5 + 5
+        let maxX = max(minX, bounds.width - popupW * 0.5 - 5)
+        let clampedX = min(max(centerX, minX), maxX)
+        // Sits cleanly one row directly above the pressed key (rising into the top strip for row 1).
+        let popupY = max(2, currentStripHeight + CGFloat(placed.frame.y) - popupH - 4)
+
+        keyPopupView.layer.removeAllAnimations()
+        keyPopupView.alpha = 1.0
         keyPopupView.frame = CGRect(x: clampedX - popupW * 0.5, y: popupY, width: popupW, height: popupH)
-        keyPopupLabel.frame = keyPopupView.bounds
+        keyPopupLabel.frame = CGRect(x: 0, y: -1, width: popupW, height: popupH)
         keyPopupLabel.text = text
         keyPopupView.isHidden = false
     }
 
-    private func hideKeyPopup() {
+    private func scheduleKeyPopupDismiss() {
+        guard !keyPopupView.isHidden else { return }
+        let elapsed = CACurrentMediaTime() - popupTouchDownTime
+        let remaining = max(0.0, minimumPressVisualDuration - elapsed)
+        popupHideTimer?.invalidate()
+        popupHideTimer = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in
+            self?.fadeOutKeyPopup()
+        }
+    }
+
+    private func fadeOutKeyPopup() {
+        UIView.animate(withDuration: 0.045, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.keyPopupView.alpha = 0.0
+        } completion: { [weak self] finished in
+            guard let self, finished, self.activeTouches.isEmpty else { return }
+            self.keyPopupView.isHidden = true
+            self.keyPopupView.alpha = 1.0
+        }
+    }
+
+    private func hideKeyPopupImmediately() {
+        popupHideTimer?.invalidate()
+        popupHideTimer = nil
+        keyPopupView.layer.removeAllAnimations()
         keyPopupView.isHidden = true
+        keyPopupView.alpha = 1.0
     }
 
     // Emits exactly ONE mascot reaction per physical touch (never triggered by Telex substitutions).

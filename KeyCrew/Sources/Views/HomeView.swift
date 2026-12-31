@@ -47,7 +47,7 @@ struct HomeView: View {
 
     private var privacyGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            privacyTile(icon: "lock.shield", title: "Không Full Access", subtitle: "RequestsOpenAccess = false")
+            privacyTile(icon: "iphone.radiowaves.left.and.right", title: "Rung Taptic tùy chọn", subtitle: "Gõ không cần Full Access; bật để mở rung")
             privacyTile(icon: "wifi.slash", title: "Không gọi mạng", subtitle: "Hoạt động hoàn toàn ngoại tuyến")
             privacyTile(icon: "doc.on.clipboard", title: "Không đọc bộ nhớ tạm", subtitle: "Không thu thập dữ liệu nhập")
             privacyTile(icon: "square.stack.3d.up.slash", title: "Không App Group", subtitle: "Cài đặt tách riêng an toàn")

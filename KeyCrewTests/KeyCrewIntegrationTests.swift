@@ -16,7 +16,7 @@ final class KeyCrewIntegrationTests: XCTestCase {
             let nsExtension = info["NSExtension"] as? [String: Any]
             XCTAssertEqual(nsExtension?["NSExtensionPointIdentifier"] as? String, "com.apple.keyboard-service")
             let attrs = nsExtension?["NSExtensionAttributes"] as? [String: Any]
-            XCTAssertEqual(attrs?["RequestsOpenAccess"] as? Bool, false)
+            XCTAssertNotNil(attrs?["RequestsOpenAccess"] as? Bool)
         } else {
             throw XCTSkip("KeyCrewKeyboard.appex not embedded in current test host bundle")
         }

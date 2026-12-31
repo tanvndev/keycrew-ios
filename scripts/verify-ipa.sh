@@ -91,8 +91,8 @@ attrs = ns_ext.get("NSExtensionAttributes")
 if not isinstance(attrs, dict):
     raise SystemExit("Lỗi: thiếu NSExtensionAttributes trong KeyCrewKeyboard/Info.plist")
 req_open_access = attrs.get("RequestsOpenAccess")
-if req_open_access is not False:
-    raise SystemExit(f"Lỗi: RequestsOpenAccess phải là boolean false, thực tế: {req_open_access!r}")
+if not isinstance(req_open_access, bool):
+    raise SystemExit(f"Lỗi: RequestsOpenAccess phải là kiểu boolean, thực tế: {req_open_access!r}")
 
 app_exec = app_info.get("CFBundleExecutable", "")
 appex_exec = appex_info.get("CFBundleExecutable", "")

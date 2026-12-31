@@ -11,7 +11,7 @@ struct SetupGuideView: View {
                     guideRow(number: "1", text: "Mở ứng dụng Cài đặt trên iPhone.")
                     guideRow(number: "2", text: "Chọn Cài đặt chung → Bàn phím → Bàn phím.")
                     guideRow(number: "3", text: "Chọn Thêm bàn phím mới → chọn KeyCrew trong mục Bàn phím bên thứ ba.")
-                    guideRow(number: "4", text: "Không cần bật “Cho phép truy cập đầy đủ” để gõ tiếng Việt, đổi nhân vật hay đổi giao diện.")
+                    guideRow(number: "4", text: "Bật thêm “Cho phép truy cập đầy đủ” nếu bạn muốn có rung Taptic khi gõ phím (không bật vẫn gõ tiếng Việt & đổi nhân vật bình thường).")
 
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -48,7 +48,7 @@ struct SetupGuideView: View {
                 }
 
                 Section("Quyền riêng tư của KeyCrew") {
-                    privacyItem("Không yêu cầu Full Access (RequestsOpenAccess = false).")
+                    privacyItem("Truy cập đầy đủ chỉ dùng duy nhất để iOS cho phép kích hoạt bộ rung Taptic Engine khi bấm phím.")
                     privacyItem("Không dùng App Group, nên cài đặt trong app xem trước và trong bàn phím được lưu tách riêng.")
                     privacyItem("Không đọc clipboard, không dùng micro, không gửi dữ liệu ra mạng.")
                     privacyItem("Không ghi văn bản bạn gõ vào log, tệp tin hay báo cáo lỗi.")

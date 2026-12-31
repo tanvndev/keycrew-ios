@@ -7,19 +7,22 @@ public struct KeyboardPreferences: Codable, Equatable, Sendable {
     public var language: InputLanguage
     public var animationsEnabled: Bool
     public var isMascotStripCollapsed: Bool
+    public var hapticsEnabled: Bool
 
     public init(
         selectedCharacterID: String = CharacterCatalog.mucID,
         themeID: KeyboardThemeID = .system,
         language: InputLanguage = .vietnamese,
         animationsEnabled: Bool = true,
-        isMascotStripCollapsed: Bool = false
+        isMascotStripCollapsed: Bool = false,
+        hapticsEnabled: Bool = true
     ) {
         self.selectedCharacterID = CharacterCatalog.profile(for: selectedCharacterID).id
         self.themeID = themeID
         self.language = language
         self.animationsEnabled = animationsEnabled
         self.isMascotStripCollapsed = isMascotStripCollapsed
+        self.hapticsEnabled = hapticsEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -28,6 +31,7 @@ public struct KeyboardPreferences: Codable, Equatable, Sendable {
         case language
         case animationsEnabled
         case isMascotStripCollapsed
+        case hapticsEnabled
     }
 
     /// Backward-compatible decoder that tolerates missing or unknown future fields gracefully.
@@ -41,6 +45,7 @@ public struct KeyboardPreferences: Codable, Equatable, Sendable {
         self.language = InputLanguage(rawValue: rawLang) ?? .vietnamese
         self.animationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .animationsEnabled) ?? true
         self.isMascotStripCollapsed = try container.decodeIfPresent(Bool.self, forKey: .isMascotStripCollapsed) ?? false
+        self.hapticsEnabled = try container.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
     }
 
     public func nextCharacter() -> CharacterProfile {

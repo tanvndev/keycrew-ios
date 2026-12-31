@@ -29,6 +29,7 @@ final class CharacterAndPreferencesTests: XCTestCase {
         XCTAssertEqual(decoded.language, .vietnamese)
         XCTAssertTrue(decoded.animationsEnabled)
         XCTAssertFalse(decoded.isMascotStripCollapsed)
+        XCTAssertTrue(decoded.hapticsEnabled)
 
         let unknownJSON = Data(#"{"selectedCharacterID":"future-pet","themeID":"neon"}"#.utf8)
         let fallback = try JSONDecoder().decode(KeyboardPreferences.self, from: unknownJSON)
