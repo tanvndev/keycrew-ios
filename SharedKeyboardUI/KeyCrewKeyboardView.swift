@@ -11,6 +11,7 @@ public final class KeyCrewKeyboardView: UIView, UIInputViewAudioFeedback {
     public var onDeleteBackward: (() -> Void)?
     public var onReturn: (() -> Void)?
     public var onMoveCursor: ((Int) -> Void)?
+    public var onTrackpadStateChanged: ((Bool) -> Void)?
     public var onRequestInputModeList: ((UIView, UIEvent) -> Void)?
     public var onPreferencesChanged: ((KeyboardPreferences) -> Void)?
     public var onPreferredHeightChanged: ((CGFloat) -> Void)?
@@ -158,6 +159,10 @@ public final class KeyCrewKeyboardView: UIView, UIInputViewAudioFeedback {
         keyHighlightLingerTimer = nil
         lingeringPressedKeyID = nil
         keyPopupView.isHidden = true
+        if isSpaceCursorMode {
+            isSpaceCursorMode = false
+            onTrackpadStateChanged?(false)
+        }
         setTrackpadBlankMode(false, animated: false)
         invalidateBackspaceTimers()
         invalidateSpaceTimer()
@@ -822,7 +827,7 @@ public final class KeyCrewKeyboardView: UIView, UIInputViewAudioFeedback {
             if touch == spaceTouch && isSpaceCursorMode {
                 let currentX = touch.location(in: self).x
                 let deltaX = (currentX - lastSpaceDragX) + spaceDragRemainder
-                let stepWidth: CGFloat = 10.0
+                let stepWidth: CGFloat = 9.0
                 let steps = Int(deltaX / stepWidth)
                 if steps != 0 {
                     onMoveCursor?(steps)
@@ -856,6 +861,7 @@ public final class KeyCrewKeyboardView: UIView, UIInputViewAudioFeedback {
                 let wasCursorMode = isSpaceCursorMode
                 if wasCursorMode {
                     setTrackpadBlankMode(false, animated: true)
+                    onTrackpadStateChanged?(false)
                 }
                 isSpaceCursorMode = false
                 spaceTouch = nil
@@ -901,6 +907,7 @@ public final class KeyCrewKeyboardView: UIView, UIInputViewAudioFeedback {
                 invalidateSpaceTimer()
                 if isSpaceCursorMode {
                     setTrackpadBlankMode(false, animated: true)
+                    onTrackpadStateChanged?(false)
                 }
                 isSpaceCursorMode = false
                 spaceTouch = nil
@@ -981,12 +988,14 @@ public final class KeyCrewKeyboardView: UIView, UIInputViewAudioFeedback {
 
     private func scheduleSpaceHold() {
         invalidateSpaceTimer()
-        spaceHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.32, repeats: false) { [weak self] _ in
+        spaceHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.28, repeats: false) { [weak self] _ in
             guard let self, self.spaceTouch != nil else { return }
             self.isSpaceCursorMode = true
             self.lastSpaceDragX = self.spaceTouch?.location(in: self).x ?? 0
             self.spaceDragRemainder = 0
+            self.hideKeyPopupImmediately()
             self.setTrackpadBlankMode(true, animated: true)
+            self.onTrackpadStateChanged?(true)
             self.feedback.trackpadActivated(hapticsEnabled: self.preferences.hapticsEnabled)
         }
     }

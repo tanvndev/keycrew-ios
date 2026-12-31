@@ -7,6 +7,8 @@ import KeyCrewCore
 final class PreviewStore: ObservableObject {
     @Published var preferences: KeyboardPreferences = KeyboardPreferences()
     @Published var previewDraft: String = ""
+    @Published var previewCursorOffset: Int = 0
+    @Published var isSpaceTrackpadActive: Bool = false
     @Published var liveExtensionDraft: String = ""
     @Published var systemComparisonDraft: String = ""
 
@@ -29,40 +31,59 @@ final class PreviewStore: ObservableObject {
         }
     }
 
+    func setTrackpadActive(_ active: Bool) {
+        if isSpaceTrackpadActive != active {
+            isSpaceTrackpadActive = active
+        }
+    }
+
     func insertFromPreview(_ text: String) {
         bufferProxy.sync(with: previewDraft)
         session.insertText(text, proxy: bufferProxy)
         previewDraft = bufferProxy.text
+        previewCursorOffset = bufferProxy.cursorOffset
     }
 
     func deleteFromPreview() {
         bufferProxy.sync(with: previewDraft)
         session.deleteBackward(proxy: bufferProxy)
         previewDraft = bufferProxy.text
+        previewCursorOffset = bufferProxy.cursorOffset
     }
 
     func returnFromPreview() {
         bufferProxy.sync(with: previewDraft)
         session.insertReturn(proxy: bufferProxy)
         previewDraft = bufferProxy.text
+        previewCursorOffset = bufferProxy.cursorOffset
     }
 
     func movePreviewCursor(by offset: Int) {
         bufferProxy.sync(with: previewDraft)
         session.moveCursor(byCharacterOffset: offset, proxy: bufferProxy)
         previewDraft = bufferProxy.text
+        previewCursorOffset = bufferProxy.cursorOffset
+    }
+
+    func setPreviewCursorToEnd() {
+        session.resetComposition()
+        bufferProxy.sync(with: previewDraft)
+        bufferProxy.setCursorOffset(previewDraft.count)
+        previewCursorOffset = bufferProxy.cursorOffset
     }
 
     func clearPreviewDraft() {
         session.resetComposition()
         previewDraft = ""
+        previewCursorOffset = 0
+        isSpaceTrackpadActive = false
         bufferProxy.sync(with: "")
     }
 }
 
 private final class InMemoryPreviewProxy: TextDocumentProxyLike {
     var text: String = ""
-    private var cursorOffset: Int = 0
+    private(set) var cursorOffset: Int = 0
 
     func sync(with external: String) {
         let nfc = external.precomposedStringWithCanonicalMapping
@@ -70,6 +91,10 @@ private final class InMemoryPreviewProxy: TextDocumentProxyLike {
             text = nfc
             cursorOffset = nfc.count
         }
+    }
+
+    func setCursorOffset(_ offset: Int) {
+        cursorOffset = min(max(offset, 0), text.count)
     }
 
     var documentContextBeforeInput: String? {

@@ -26,6 +26,9 @@ struct InAppKeyboardPreview: UIViewRepresentable {
         view.onMoveCursor = { [weak store] offset in
             Task { @MainActor in store?.movePreviewCursor(by: offset) }
         }
+        view.onTrackpadStateChanged = { [weak store] active in
+            Task { @MainActor in store?.setTrackpadActive(active) }
+        }
         view.onPreferencesChanged = { [weak store] prefs in
             Task { @MainActor in store?.updatePreferences(prefs) }
         }

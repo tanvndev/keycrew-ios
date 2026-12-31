@@ -73,21 +73,37 @@ struct PlaygroundView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text(store.preferences.language.accessibilityLabel)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color("AccentColor"))
+                    if store.isSpaceTrackpadActive {
+                        Label("Đang rê con trỏ", systemImage: "arrow.left.and.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color("AccentColor"), in: Capsule())
+                    } else {
+                        Text(store.preferences.language.accessibilityLabel)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color("AccentColor"))
+                    }
                 }
 
-                Text(store.previewDraft.isEmpty ? "Chạm bàn phím bên dưới và thử gõ: tieengs Vieetj" : store.previewDraft)
-                    .font(.body)
-                    .foregroundStyle(store.previewDraft.isEmpty ? .tertiary : .primary)
+                previewTextWithCaret
                     .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
                     .padding(12)
                     .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                            .strokeBorder(
+                                store.isSpaceTrackpadActive ? Color("AccentColor") : Color.primary.opacity(0.08),
+                                lineWidth: store.isSpaceTrackpadActive ? 1.5 : 0.75
+                            )
                     )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        realExtensionFieldFocused = false
+                        store.setPreviewCursorToEnd()
+                    }
+                    .accessibilityLabel("Văn bản xem trước: \(store.previewDraft)")
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -101,13 +117,57 @@ struct PlaygroundView: View {
                     .focused($realExtensionFieldFocused)
             }
 
-            if !store.previewDraft.isEmpty {
-                Text("Gợi ý kiểm tra: dduwowngf → đường • nguwowif → người • quas → quá • giair → giải")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(
+                store.previewDraft.isEmpty
+                    ? "Mẹo: gõ thử rồi giữ phím cách (Space) và kéo trái/phải để di chuyển con trỏ."
+                    : "Giữ phím cách (Space) để di chuyển con trỏ • dduwowngf → đường • nguwowif → người"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var previewTextWithCaret: some View {
+        if store.previewDraft.isEmpty {
+            HStack(spacing: 1) {
+                caretGlyph(solid: store.isSpaceTrackpadActive)
+                Text("Chạm bàn phím bên dưới và thử gõ: tieengs Vieetj")
+                    .font(.body)
+                    .foregroundStyle(.tertiary)
+            }
+        } else {
+            let chars = Array(store.previewDraft)
+            let clamped = min(max(store.previewCursorOffset, 0), chars.count)
+            let before = String(chars[0..<clamped])
+            let after = String(chars[clamped...])
+
+            TimelineView(.periodic(from: .now, by: 0.53)) { context in
+                let blinkOn = store.isSpaceTrackpadActive || Int(context.date.timeIntervalSinceReferenceDate / 0.53) % 2 == 0
+                let caretColor = blinkOn ? Color("AccentColor") : Color.clear
+                (
+                    Text(before)
+                        .font(.body)
+                        .foregroundColor(.primary)
+                    + Text("|")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(caretColor)
+                    + Text(after)
+                        .font(.body)
+                        .foregroundColor(.primary)
+                )
+            }
+        }
+    }
+
+    private func caretGlyph(solid: Bool) -> some View {
+        TimelineView(.periodic(from: .now, by: 0.53)) { context in
+            let blinkOn = solid || Int(context.date.timeIntervalSinceReferenceDate / 0.53) % 2 == 0
+            Text("|")
+                .font(.body.weight(.semibold))
+                .foregroundColor(blinkOn ? Color("AccentColor") : .clear)
+        }
     }
 
     private var systemComparisonContent: some View {

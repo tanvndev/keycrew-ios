@@ -185,4 +185,16 @@ final class InputSessionControllerTests: XCTestCase {
         XCTAssertEqual(session.currentComposingText, "")
         XCTAssertEqual(proxy.cursorOffsetFromStart, 3)
     }
+
+    func testMoveCursorAndEditInMiddle() {
+        let proxy = MockTextDocumentProxy()
+        let session = InputSessionController(language: .vietnamese)
+        type("tieengs Vieetj", session: session, proxy: proxy)
+        XCTAssertEqual(proxy.buffer, "tiếng Việt")
+        // Move cursor left 5 chars -> between "tiếng" and " Việt"
+        session.moveCursor(byCharacterOffset: -5, proxy: proxy)
+        XCTAssertEqual(proxy.cursorOffsetFromStart, 5)
+        type(" cuar", session: session, proxy: proxy)
+        XCTAssertEqual(proxy.buffer, "tiếng của Việt")
+    }
 }
