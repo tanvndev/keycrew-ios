@@ -105,7 +105,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        keyboardView.isHapticHardwareAllowed = hasOpenAccess
+        keyboardView.isHapticHardwareAllowed = hasFullAccess
         updateOrientationDensity()
         syncHostContext()
         keyboardView.startActiveState()
@@ -182,7 +182,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func syncHostContext() {
-        keyboardView.isHapticHardwareAllowed = hasOpenAccess
+        keyboardView.isHapticHardwareAllowed = hasFullAccess
         keyboardView.needsInputModeSwitchKey = needsInputModeSwitchKey
         keyboardView.returnKeyKind = proxyAdapter.returnKeyKind
 
