@@ -95,7 +95,7 @@ struct CharactersView: View {
                     .fill(characterAccent(hex: profile.signatureColorHex))
                     .frame(width: 44, height: 44)
                     .overlay(
-                        Image(systemName: profile.id == CharacterCatalog.mucID ? "cat.fill" : "figure.wave")
+                        Image(systemName: characterSymbol(for: profile.id))
                             .foregroundStyle(.white)
                     )
 
@@ -130,10 +130,25 @@ struct CharactersView: View {
         .buttonStyle(.plain)
     }
 
+    private func characterSymbol(for id: String) -> String {
+        switch id {
+        case CharacterCatalog.mucID:
+            return "cat.fill"
+        case CharacterCatalog.tiDeoID:
+            return "figure.wave"
+        case CharacterCatalog.luffyID:
+            return "sun.max.fill"
+        default:
+            return "sparkles"
+        }
+    }
+
     private func characterAccent(hex: String) -> Color {
         switch hex.uppercased() {
         case "#F58229":
             return Color(red: 0.96, green: 0.51, blue: 0.16)
+        case "#D63333":
+            return Color(red: 0.84, green: 0.20, blue: 0.20)
         default:
             return Color("AccentColor")
         }

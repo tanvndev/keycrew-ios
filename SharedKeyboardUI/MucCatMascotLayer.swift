@@ -32,6 +32,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     private let leftToeLayer = CAShapeLayer()
     private let rightToeLayer = CAShapeLayer()
     private let rippleLayer = CAShapeLayer()
+    private let stampPool = TapStampPool(style: .catPaw)
 
     private var anchorPointInOverlay: CGPoint = .zero
     private var leftPawRestCenter: CGPoint = .zero
@@ -44,6 +45,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     }
 
     private func buildLayers() {
+        rootLayer.addSublayer(stampPool.containerLayer)
         let furColor = UIColor(hex: 0x2F2D34).cgColor
         let furOutline = UIColor(hex: 0x1D1B21).cgColor
         let pinkColor = UIColor(hex: 0xE59595).cgColor
@@ -248,6 +250,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         rootLayer.frame = overlayBounds
+        stampPool.layout(in: overlayBounds)
 
         guard stripHeight >= 28 else {
             catGroup.opacity = 0
@@ -315,6 +318,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     ) {
         if reduceMotion {
             // Minimal, non-vestibular visual cue only.
+            stampPool.emit(at: targetPoint, reduceMotion: true, scale: 0.92)
             triggerRipple(at: targetPoint, duration: 0.16, maxScale: 1.0)
             return
         }
@@ -356,11 +360,13 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
             animateHeadBounce(tilt: reachLeft ? -0.07 : 0.07, dropY: 1.8, duration: 0.18)
         }
 
+        stampPool.emit(at: targetPoint, reduceMotion: false, scale: event.kind == .spaceKey ? 1.08 : 0.95)
         triggerRipple(at: targetPoint, duration: 0.22, maxScale: 1.25)
     }
 
     public func stopAllAnimations() {
         removeIdleAnimations()
+        stampPool.stopAll()
         leftPawLayer.removeAllAnimations()
         rightPawLayer.removeAllAnimations()
         catGroup.removeAllAnimations()
@@ -371,6 +377,7 @@ public final class MucCatMascotLayer: MascotLayerProtocol {
     }
 
     public func updateAppearance(isDark: Bool) {
+        stampPool.updateAppearance(isDark: isDark)
         let rim = isDark ? UIColor(hex: 0x111518).cgColor : UIColor(hex: 0x1D1B21).cgColor
         headLayer.strokeColor = rim
         bodyLayer.strokeColor = rim

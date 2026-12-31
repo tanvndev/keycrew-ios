@@ -31,6 +31,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     private let armFillLayer = CAShapeLayer()
     private let activeHandLayer = CAShapeLayer()
     private let impactRingLayer = CAShapeLayer()
+    private let stampPool = TapStampPool(style: .explorerBoot)
 
     private var anchorPointInOverlay: CGPoint = .zero
     private var shoulderPointInOverlay: CGPoint = .zero
@@ -47,6 +48,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     }
 
     private func buildLayers() {
+        rootLayer.addSublayer(stampPool.containerLayer)
         let orange = UIColor(hex: 0xF58229).cgColor
         let orangeDark = UIColor(hex: 0xC85A12).cgColor
         let cream = UIColor(hex: 0xF4E6C8).cgColor
@@ -209,6 +211,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         rootLayer.frame = overlayBounds
+        stampPool.layout(in: overlayBounds)
 
         guard stripHeight >= 28 else {
             bodyGroup.opacity = 0
@@ -253,6 +256,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     ) {
         _ = overlayBounds
         if reduceMotion {
+            stampPool.emit(at: targetPoint, reduceMotion: true, scale: 0.92)
             triggerImpactRing(at: targetPoint, duration: 0.16, maxScale: 1.0)
             return
         }
@@ -314,6 +318,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
         recoil.duration = 0.22
         bodyGroup.add(recoil, forKey: "bodyRecoil")
 
+        stampPool.emit(at: targetPoint, reduceMotion: false, scale: event.kind == .spaceKey ? 1.06 : 0.94)
         triggerImpactRing(at: targetPoint, duration: 0.24, maxScale: 1.3)
 
         // Retract promptly so letters are never obscured during reading or typing.
@@ -325,6 +330,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     public func stopAllAnimations() {
         retractTimer?.invalidate()
         retractTimer = nil
+        stampPool.stopAll()
         bodyGroup.removeAllAnimations()
         armOutlineLayer.removeAllAnimations()
         armFillLayer.removeAllAnimations()
@@ -334,6 +340,7 @@ public final class TiDeoMascotLayer: MascotLayerProtocol {
     }
 
     public func updateAppearance(isDark: Bool) {
+        stampPool.updateAppearance(isDark: isDark)
         let outline = isDark ? UIColor(hex: 0x9B3F0A).cgColor : UIColor(hex: 0xC85A12).cgColor
         headLayer.strokeColor = outline
         torsoLayer.strokeColor = outline

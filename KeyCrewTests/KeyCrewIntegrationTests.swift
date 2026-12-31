@@ -25,8 +25,10 @@ final class KeyCrewIntegrationTests: XCTestCase {
     func testSharedMascotRegistryAndKeyboardLayout() {
         let muc = MascotRegistry.makeMascot(for: CharacterCatalog.mucID)
         let tiDeo = MascotRegistry.makeMascot(for: CharacterCatalog.tiDeoID)
+        let luffy = MascotRegistry.makeMascot(for: CharacterCatalog.luffyID)
         XCTAssertEqual(muc.profileID, CharacterCatalog.mucID)
         XCTAssertEqual(tiDeo.profileID, CharacterCatalog.tiDeoID)
+        XCTAssertEqual(luffy.profileID, CharacterCatalog.luffyID)
 
         let view = KeyCrewKeyboardView(preferences: KeyboardPreferences())
         view.frame = CGRect(x: 0, y: 0, width: 393, height: 270)

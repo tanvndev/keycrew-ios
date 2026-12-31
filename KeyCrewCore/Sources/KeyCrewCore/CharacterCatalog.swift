@@ -67,6 +67,7 @@ public struct CharacterProfile: Identifiable, Equatable, Codable, Sendable {
 public enum CharacterCatalog {
     public static let mucID = "muc-cat"
     public static let tiDeoID = "ti-deo"
+    public static let luffyID = "luffy"
 
     public static let muc = CharacterProfile(
         id: mucID,
@@ -88,7 +89,17 @@ public enum CharacterCatalog {
         reactionStyle: "Phóng cánh tay co giãn đến tâm phím và bật về không làm trễ phím sau"
     )
 
-    public static let all: [CharacterProfile] = [muc, tiDeo]
+    public static let luffy = CharacterProfile(
+        id: luffyID,
+        name: "Luffy",
+        shortTagline: "Mũ rơm tay cao su",
+        description: "Đội mũ rơm dải đỏ, khoác áo ghi-lê đỏ và tung nắm đấm co giãn tới đúng tâm phím vừa bấm rồi bật về tức thì.",
+        signatureColorHex: "#D63333",
+        idleStyle: "Nhún nhẹ đầy năng lượng trên mép trên bàn phím",
+        reactionStyle: "Phóng cánh tay cao su kèm nắm đấm hướng thẳng về tâm phím rồi thu về ngay"
+    )
+
+    public static let all: [CharacterProfile] = [muc, tiDeo, luffy]
 
     public static func profile(for id: String) -> CharacterProfile {
         all.first(where: { $0.id == id }) ?? muc

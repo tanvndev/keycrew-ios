@@ -2,10 +2,11 @@ import XCTest
 @testable import KeyCrewCore
 
 final class CharacterAndPreferencesTests: XCTestCase {
-    func testCatalogContainsMucAndTiDeo() {
-        XCTAssertGreaterThanOrEqual(CharacterCatalog.all.count, 2)
+    func testCatalogContainsMucTiDeoAndLuffy() {
+        XCTAssertGreaterThanOrEqual(CharacterCatalog.all.count, 3)
         XCTAssertEqual(CharacterCatalog.profile(for: CharacterCatalog.mucID).name, "Mực")
         XCTAssertEqual(CharacterCatalog.profile(for: CharacterCatalog.tiDeoID).name, "Tí Dẻo")
+        XCTAssertEqual(CharacterCatalog.profile(for: CharacterCatalog.luffyID).name, "Luffy")
         XCTAssertEqual(CharacterCatalog.profile(for: "unknown-id").id, CharacterCatalog.mucID)
     }
 
@@ -39,6 +40,8 @@ final class CharacterAndPreferencesTests: XCTestCase {
         var prefs = KeyboardPreferences(selectedCharacterID: CharacterCatalog.mucID)
         XCTAssertEqual(prefs.nextCharacter().id, CharacterCatalog.tiDeoID)
         prefs.selectedCharacterID = CharacterCatalog.tiDeoID
+        XCTAssertEqual(prefs.nextCharacter().id, CharacterCatalog.luffyID)
+        prefs.selectedCharacterID = CharacterCatalog.luffyID
         XCTAssertEqual(prefs.nextCharacter().id, CharacterCatalog.mucID)
     }
 }

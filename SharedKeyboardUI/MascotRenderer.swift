@@ -46,7 +46,8 @@ public enum MascotRegistry {
 
     private static let factories: [String: Factory] = [
         CharacterCatalog.mucID: { MucCatMascotLayer() },
-        CharacterCatalog.tiDeoID: { TiDeoMascotLayer() }
+        CharacterCatalog.tiDeoID: { TiDeoMascotLayer() },
+        CharacterCatalog.luffyID: { LuffyMascotLayer() }
     ]
 
     public static func makeMascot(for characterID: String) -> any MascotLayerProtocol {
